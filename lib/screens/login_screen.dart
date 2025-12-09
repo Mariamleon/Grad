@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/screens/signup_screen.dart';
 import 'package:viora/screens/welcome_screen.dart';
+import 'package:viora/screens/forget_password.dart';
 import 'package:viora/theme/theme.dart';
 import 'package:viora/widgets/custom_scaffold.dart';
 
@@ -53,7 +54,8 @@ class _LoginScreenState extends State<LoginScreen> {
     await tts.speak(
         "You are now in the login page. "
             "Triple tap to go back to the welcome page, "
-            "long press to go to signup page."
+            "long press to go to signup page. "
+            "Swipe up to recover your password."
     );
   }
 
@@ -92,6 +94,15 @@ class _LoginScreenState extends State<LoginScreen> {
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const SignUpScreen()),
           (route) => false,
+    );
+  }
+
+  void _navigateToForgotPassword() {
+    reminderTimer?.cancel();
+    tts.stop();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()),
     );
   }
 
@@ -156,8 +167,22 @@ class _LoginScreenState extends State<LoginScreen> {
                 transparentTextField(
                     label: "Password",
                     controller: passwordController,
-                    obscure: false),
-                const SizedBox(height: 40),
+                    obscure: true),
+                const SizedBox(height: 10),
+
+                /// ---- FORGOT PASSWORD BUTTON ----
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: _navigateToForgotPassword,
+                    child: const Text(
+                      "Forgot Password?",
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 30),
 
                 SizedBox(
                   width: double.infinity,
@@ -165,14 +190,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: ElevatedButton(
                     onPressed: () {
                       if (_formLoginKey.currentState?.validate() ?? false) {
-                        // Keep your original login logic here
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('Logging in...')),
                         );
                       }
                     },
-                    child:
-                    const Text("Login", style: TextStyle(fontSize: 18)),
+                    child: const Text("Login", style: TextStyle(fontSize: 18)),
                   ),
                 ),
               ],
@@ -183,5 +206,3 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 }
-
-
