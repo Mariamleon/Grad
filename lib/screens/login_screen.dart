@@ -4,6 +4,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/screens/signup_screen.dart';
 import 'package:viora/screens/welcome_screen.dart';
 import 'package:viora/screens/forget_password.dart';
+import 'package:viora/screens/uploadFile_screen.dart';
 import 'package:viora/theme/theme.dart';
 import 'package:viora/widgets/custom_scaffold.dart';
 
@@ -147,12 +148,14 @@ class _LoginScreenState extends State<LoginScreen> {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
           child: SingleChildScrollView(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Text(
-                  "Login",
-                  style: TextStyle(
+            child: Form(
+              key: _formLoginKey,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Text(
+                    "Login",
+                   style: TextStyle(
                     fontSize: 40,
                     fontWeight: FontWeight.bold,
                     color: Colors.white,
@@ -190,6 +193,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: ElevatedButton(
                     onPressed: () {
                       if (_formLoginKey.currentState?.validate() ?? false) {
+                        //navigate to uploadFile_screen
+                        Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const UploadfileScreen(),
+                            ),
+                        );
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('Logging in...')),
                         );
@@ -202,6 +212,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
