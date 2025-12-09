@@ -20,6 +20,11 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final TextEditingController usernameController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
 
+  // NEW controllers
+  final TextEditingController fatherNameController = TextEditingController();
+  final TextEditingController motherNameController = TextEditingController();
+  final TextEditingController birthCityController = TextEditingController();
+
   bool agreePersonalData = true;
 
   int tapCount = 0;
@@ -47,7 +52,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   Future<void> _speakInstructions() async {
     await tts.speak(
         "You are now in the signup page. "
-            "Fill in your username and password. "
+            "Fill in your username, password, father's name, mother's name, and city of birth. "
             "Triple tap to go back to the welcome page, "
             "long press to go to login page."
     );
@@ -85,6 +90,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
   void _navigateToLogin() {
     reminderTimer?.cancel();
     tts.stop();
+
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
         builder: (_) => LoginScreen(
@@ -149,14 +155,17 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       color: Colors.white,
                     ),
                   ),
+
                   const SizedBox(height: 40),
 
+                  // Username
                   transparentTextField(
                     label: "Username",
                     controller: usernameController,
                   ),
                   const SizedBox(height: 25),
 
+                  // Password
                   transparentTextField(
                     label: "Password",
                     controller: passwordController,
@@ -164,6 +173,28 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   ),
                   const SizedBox(height: 25),
 
+                  // Father Name
+                  transparentTextField(
+                    label: "Father's Name",
+                    controller: fatherNameController,
+                  ),
+                  const SizedBox(height: 25),
+
+                  // Mother Name
+                  transparentTextField(
+                    label: "Mother's Name",
+                    controller: motherNameController,
+                  ),
+                  const SizedBox(height: 25),
+
+                  // Birth City
+                  transparentTextField(
+                    label: "City of Birth",
+                    controller: birthCityController,
+                  ),
+                  const SizedBox(height: 25),
+
+                  // Checkbox
                   Row(
                     children: [
                       Checkbox(
@@ -188,8 +219,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
                       ),
                     ],
                   ),
+
                   const SizedBox(height: 25),
 
+                  // Sign Up Button
                   SizedBox(
                     width: double.infinity,
                     height: 50,
@@ -208,8 +241,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
                           );
                         }
                       },
-                      child:
-                      const Text("Sign Up", style: TextStyle(fontSize: 18)),
+                      child: const Text(
+                        "Sign Up",
+                        style: TextStyle(fontSize: 18),
+                      ),
                     ),
                   ),
                 ],
@@ -221,3 +256,6 @@ class _SignUpScreenState extends State<SignUpScreen> {
     );
   }
 }
+
+
+
