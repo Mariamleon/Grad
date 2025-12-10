@@ -30,7 +30,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   Future<void> _initTts() async {
     await flutterTts.setLanguage("en-US");
     await flutterTts.setSpeechRate(0.65);
-    await flutterTts.setPitch(1.0);
+    await flutterTts.setPitch(0.75);
     await flutterTts.awaitSpeakCompletion(true);
 
     _speakWelcome();
@@ -43,7 +43,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     hasSpokenWelcome = true;
 
     await flutterTts.speak(
-      "Welcome. Tap once to sign up. Double tap to log in.",
+      "Welcome to Viora!. Tap once to sign up. Double tap to log in.",
     );
 
     // Start reminder AFTER welcome finishes
@@ -125,7 +125,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                     text: const TextSpan(
                       children: [
                         TextSpan(
-                          text: 'Welcome!\n',
+                          text: 'Welcome to Viora!\n',
                           style: TextStyle(
                             fontSize: 45,
                             fontWeight: FontWeight.w600,
