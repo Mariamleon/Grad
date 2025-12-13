@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:open_file/open_file.dart';
+import 'package:viora/components/applocal.dart';
 
 class UploadfileScreen extends StatefulWidget {
   const UploadfileScreen({super.key});
@@ -34,7 +35,7 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
 
   Future<void> _speakPageInstructions() async {
     await tts.speak(
-        "You are now in the file upload page. Long press to upload file."
+        getLang(context, "file_upload_page")
     );
   }
 
@@ -94,8 +95,8 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   const SizedBox(height: 120),
-                  const Text(
-                    "File Upload",
+                   Text(
+                    getLang(context, 'file_upload'),
                     style: TextStyle(
                       fontSize: 40,
                       fontWeight: FontWeight.bold,
@@ -133,7 +134,9 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
                     width: double.infinity,
                     child: ElevatedButton(
                       onPressed: pickFiles, // same function
-                      child: const Text("Upload File"),
+                      child:  Text(
+                        getLang(context, "upload_file")
+                      ),
                     ),
                   ),
                 ],
