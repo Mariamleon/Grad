@@ -1,4 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:viora/screens/QandA_screen.dart';
+import 'package:viora/screens/originalFile_screen.dart';
+import 'package:viora/screens/summarizedFile_screen.dart';
+import 'package:viora/screens/uploadFile_screen.dart';
 import 'package:viora/screens/welcome_screen.dart';
 import 'package:viora/theme/theme.dart';
 import 'package:viora/components/applocal.dart';
@@ -17,9 +21,17 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'Flutter Demo',
+      title: 'Viora App',
       theme: lightMode,
-      home: const WelcomeScreen(),
+      initialRoute: '/',
+      routes: {
+        '/': (context) => const WelcomeScreen(),
+        '/upload_file': (context) => const UploadfileScreen(),
+        '/original_file': (context) => const OriginalFileScreen(),
+        '/summarized_file': (context) => const SummarizedFileScreen(),
+        '/qa_file': (context) => const QandAScreen(),
+      },
+
       localizationsDelegates: [
         AppLocale.delegate,
         GlobalMaterialLocalizations.delegate,

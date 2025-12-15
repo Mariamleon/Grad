@@ -25,5 +25,14 @@
   "reset_password":  "Reset Password",
   "new_password" : "New Password",
   "passwords_do_not_match": "Passwords do not match.",
-  "password_reset_successful": "Password reset successful."
+  "password_reset_successful": "Password reset successful.",
+  "original_file" : "Original File ",
+  "summarized_file" : "Summarized File",
+  "q&a" : "Q & A",
+  "error_pick_files" : "Error picking files:",
+  "cannot_open_files" : "Cannot open this file",
+  "size" : "Size",
+  "upload": "Upload",
+  "original": "Original",
+  "summary": "Summary"
 }
