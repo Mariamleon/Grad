@@ -34,5 +34,7 @@
   "size" : "Size",
   "upload": "Upload",
   "original": "Original",
-  "summary": "Summary"
+  "summary": "Summary",
+  "no_file_selected": "No file selected",
+  "unsupported_file": "Unsupported file type"
 }

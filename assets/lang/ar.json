@@ -34,5 +34,7 @@
   "size" : "حجم",
   "upload": "رفع",
   "original": "الأصلي",
-  "summary": "الملخص"
+  "summary": "الملخص",
+  "no_file_selected": "لم يتم اختيار ملف",
+  "unsupported_file": "نوع الملف غير مدعوم"
 }

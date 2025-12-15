@@ -44,6 +44,9 @@ dependencies:
   dio: ^5.9.0
   open_file: ^3.5.10
   flutter_pdfview: ^1.4.3
+  syncfusion_flutter_pdfviewer: ^31.2.18
+  syncfusion_flutter_pdf: ^31.2.18
+  docx_to_text: ^1.0.1
 
 dev_dependencies:
   flutter_test:

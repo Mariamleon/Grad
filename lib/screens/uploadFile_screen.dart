@@ -2,7 +2,6 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
-import 'package:open_file/open_file.dart';
 import 'package:viora/components/applocal.dart';
 import 'package:viora/screens/QandA_screen.dart';
 import 'package:viora/screens/originalFile_screen.dart';
@@ -20,12 +19,12 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
   final FlutterTts tts = FlutterTts();
   List<PlatformFile> pickedFiles = [];
   bool isLoading = false;
-
+  PlatformFile? selectedFile;
   int _currentIndex = 0;
 
-  final List<Widget> _pages = [
+  late final List<Widget> _pages = [
     const SizedBox.shrink(), // Upload page handled inline
-    const OriginalFileScreen(),
+    OriginalFileScreen(file: null),
     const SummarizedFileScreen(),
     const QandAScreen(),
   ];
@@ -66,19 +65,22 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
         allowedExtensions: ['pdf', 'doc', 'txt', 'docx'],
       );
 
-      if (result != null) {
+      if (result != null && result.files.isNotEmpty) {
+        selectedFile = result.files.first;
         pickedFiles = result.files;
-        setState(() {});
+        _pages[1] = OriginalFileScreen(file: selectedFile);
+        setState(() => _currentIndex = 1);
       }
     } catch (e) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text("${getLang(context, "error_pick_files")} $e")));
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("${getLang(context, "error_pick_files")} $e")),
+      );
     } finally {
       setState(() => isLoading = false);
     }
   }
 
-  void openFile(PlatformFile file) {
+  /*void openFile(PlatformFile file) {
     if (file.path != null) {
       OpenFile.open(file.path!);
     } else {
@@ -92,6 +94,8 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
     if (bytes < 1024 * 1024) return "${(bytes / 1024).toStringAsFixed(2)} KB";
     return "${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB";
   }
+
+   */
 
   Widget _proNavItem({required String text, required int index}) {
     final bool isSelected = _currentIndex == index;
@@ -135,24 +139,7 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
           child: ListTile(
             leading: const Icon(Icons.insert_drive_file),
             title: Text(file.name),
-            subtitle: Text("${getLang(context, "size")}: ${formatFileSize(file.size)}"),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.open_in_new),
-                  onPressed: () => openFile(file),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  onPressed: () {
-                    setState(() {
-                      pickedFiles.remove(file);
-                    });
-                  },
-                ),
-              ],
-            ),
+            subtitle: Text("${getLang(context, "size")}: ${(file.size / 1024).toStringAsFixed(2)} KB"),
           ),
         );
       }).toList(),
@@ -161,79 +148,67 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onLongPress: pickFiles,
-      behavior: HitTestBehavior.opaque,
-      child: CustomScaffold(
-        child: Column(
-          children: [
-            const SizedBox(height: 120),
-
-            Text(
-              getLang(context, _pageTitles[_currentIndex]),
-              style: const TextStyle(
-                fontSize: 40,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 50),
-
-            // Page content
-            Expanded(
-              child: _currentIndex == 0
-                  ? SingleChildScrollView(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 40.0, vertical: 60.0),
-                  child: Column(
-                    children: [
-                      _buildFileList(),
-                      const SizedBox(height: 150),
-                      isLoading
-                          ? const CircularProgressIndicator()
-                          : SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          onPressed: pickFiles,
-                          child: Text(getLang(context, "upload_file")),
-                        ),
+    return CustomScaffold(
+      child: Column(
+        children: [
+          const SizedBox(height: 120),
+          Text(
+            getLang(context, _pageTitles[_currentIndex]),
+            style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Colors.white),
+          ),
+          const SizedBox(height: 50),
+          Expanded(
+            child: _currentIndex == 0
+                ? SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 40.0, vertical: 60.0),
+                child: Column(
+                  children: [
+                    _buildFileList(),
+                    const SizedBox(height: 150),
+                    isLoading
+                        ? const CircularProgressIndicator()
+                        : SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        onPressed: pickFiles,
+                        child: Text(getLang(context, "upload_file")),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              )
-                  : _pages[_currentIndex],
-            ),
-            // Bottom navigation
-            Container(
-              height: 70,
-              decoration: const BoxDecoration(
-                color: Colors.blueAccent,
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black,
-                    blurRadius: 8,
-                    offset: Offset(0, -2),
-                  ),
-                ],
               ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
-                children: [
-                  _proNavItem(text: getLang(context, "upload"), index: 0),
-                  _proNavItem(text: getLang(context, "original"), index: 1),
-                  _proNavItem(text: getLang(context, "summary"), index: 2),
-                  _proNavItem(text: getLang(context, "q&a"), index: 3),
-                ],
-              ),
+            )
+                : _pages[_currentIndex],
+          ),
+          // Bottom navigation
+          Container(
+            height: 70,
+            decoration: const BoxDecoration(
+              color: Colors.blueAccent,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black,
+                  blurRadius: 8,
+                  offset: Offset(0, -2),
+                ),
+              ],
             ),
-          ],
-        ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _proNavItem(text: getLang(context, "upload"), index: 0),
+                _proNavItem(text: getLang(context, "original"), index: 1),
+                _proNavItem(text: getLang(context, "summary"), index: 2),
+                _proNavItem(text: getLang(context, "q&a"), index: 3),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 }
-
 
 
 /*without tts
