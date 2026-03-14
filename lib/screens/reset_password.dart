@@ -1,15 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:viora/components/applocal.dart';
 import 'package:viora/screens/login_screen.dart';
 import 'package:viora/screens/welcome_screen.dart';
-import 'package:viora/widgets/custom_scaffold.dart';
-import 'package:viora/theme/theme.dart';
-import 'package:viora/screens/forget_password.dart';
 
 class ResetPasswordScreen extends StatefulWidget {
-  final String username; // To know which user to reset
+  final String username;
 
   const ResetPasswordScreen({super.key, required this.username});
 
@@ -24,41 +22,94 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   final TextEditingController newPasswordController = TextEditingController();
   final TextEditingController confirmPasswordController = TextEditingController();
 
+  final FocusNode newPasswordFocus = FocusNode();
+  final FocusNode confirmPasswordFocus = FocusNode();
+
+  late stt.SpeechToText _speech;
+  bool _isListening = false;
+  bool _autoNavigated = false;
+
+  bool hideNewPassword = true;
+  bool hideConfirmPassword = true;
+
   int tapCount = 0;
   DateTime lastTapTime = DateTime.now();
-  Timer? reminderTimer;
 
   @override
   void initState() {
     super.initState();
+    _speech = stt.SpeechToText();
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await Future.delayed(const Duration(milliseconds: 300));
-      _speakInstructions();
-      _startReminder();
+      await tts.speak(
+        "Reset password page. "
+            "Tap the new password field to speak your password. "
+            "Then tap confirm password. "
+            "Long press anywhere to stop recording. "
+            "Triple tap to return to welcome page.",
+      );
     });
   }
 
   @override
   void dispose() {
-    reminderTimer?.cancel();
     tts.stop();
+    _speech.stop();
+    newPasswordFocus.dispose();
+    confirmPasswordFocus.dispose();
     super.dispose();
   }
 
-  Future<void> _speakInstructions() async {
-    await tts.speak(
-        "You are now in the reset password page. "
-            "Enter your new password and confirm it. "
-            "Triple tap to go back to the welcome page. "
-            "Long press to go back to the login page."
+  Future<void> _listenToField(TextEditingController controller, String fieldName) async {
+    if (_isListening) return;
+
+    bool available = await _speech.initialize();
+    if (!available) {
+      await tts.speak("Speech recognition not available");
+      return;
+    }
+
+    setState(() => _isListening = true);
+    await tts.speak("$fieldName field. Speak now.");
+
+    _speech.listen(
+      listenMode: stt.ListenMode.dictation,
+      onResult: (result) {
+        setState(() {
+          controller.text = result.recognizedWords;
+        });
+        tts.speak("$fieldName recorded");
+        _checkAutoNavigate();
+      },
     );
   }
 
-  void _startReminder() {
-    reminderTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      _speakInstructions();
-    });
+  Future<void> _stopListening() async {
+    if (!_isListening) return;
+    await _speech.stop();
+    setState(() => _isListening = false);
+    await tts.speak("Input recorded");
+  }
+
+  void _checkAutoNavigate() {
+    if (_autoNavigated) return;
+
+    if (newPasswordController.text.isNotEmpty && confirmPasswordController.text.isNotEmpty) {
+      if (newPasswordController.text != confirmPasswordController.text) {
+        tts.speak("Passwords do not match. Please try again.");
+        return;
+      }
+
+      _autoNavigated = true;
+
+      Future.delayed(const Duration(milliseconds: 600), () async {
+        await tts.speak("Password reset successful.");
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+              (_) => false,
+        );
+      });
+    }
   }
 
   void handleTap() {
@@ -76,27 +127,19 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   }
 
   void _goToWelcome() {
-    reminderTimer?.cancel();
     tts.stop();
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const WelcomeScreen()),
-          (route) => false,
+          (_) => false,
     );
   }
 
-  void _goToLogin() {
-    reminderTimer?.cancel();
-    tts.stop();
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-          (route) => false,
-    );
-  }
-
-  Widget transparentTextField({
+  Widget accessiblePasswordField({
     required String label,
     required TextEditingController controller,
-    bool obscure = false,
+    required FocusNode focusNode,
+    required bool hidePassword,
+    required VoidCallback toggleHide,
   }) {
     return Container(
       width: double.infinity,
@@ -104,24 +147,37 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       decoration: BoxDecoration(
         color: Colors.white.withOpacity(0.15),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withOpacity(0.3)),
+        border: Border.all(color: Colors.black.withOpacity(0.3), width: 1.5),
       ),
       child: TextFormField(
         controller: controller,
-        obscureText: obscure,
-        style: const TextStyle(color: Colors.white),
-        validator: (value) {
-          if (value == null || value.isEmpty) {
-            return '${getLang(context, "please_enter")} $label';
-          }
-          return null;
+        focusNode: focusNode,
+        readOnly: false, // now typing is allowed
+        obscureText: hidePassword,
+        style: const TextStyle(color: Colors.black),
+        onTap: () async {
+          FocusScope.of(context).requestFocus(focusNode);
+          await _listenToField(controller, label);
         },
+        validator: (value) =>
+        value == null || value.isEmpty ? '${getLang(context, "please_enter")} $label' : null,
         decoration: InputDecoration(
           labelText: label,
-          labelStyle: const TextStyle(color: Colors.white70),
+          labelStyle: const TextStyle(color: Colors.black),
           border: InputBorder.none,
-          hintText: '${getLang(context, "enter")} $label',
-          hintStyle: const TextStyle(color: Colors.white54),
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(_isListening ? Icons.mic : Icons.mic_none, color: Colors.black),
+              IconButton(
+                icon: Icon(
+                  hidePassword ? Icons.visibility_off : Icons.visibility,
+                  color: Colors.black,
+                ),
+                onPressed: toggleHide,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -131,38 +187,46 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   Widget build(BuildContext context) {
     return GestureDetector(
       onTap: handleTap,
-      onLongPress: _goToLogin,
+      onLongPress: _stopListening,
       behavior: HitTestBehavior.opaque,
-      child: CustomScaffold(
-        child: Padding(
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
           child: SingleChildScrollView(
             child: Form(
               key: _formKey,
               child: Column(
                 children: [
-                   Text(
-                   getLang(context, "reset_password"),
-                    style: TextStyle(
+                  Text(
+                    getLang(context, "reset_password"),
+                    style: const TextStyle(
                       fontSize: 36,
                       fontWeight: FontWeight.bold,
-                      color: Colors.white,
+                      color: Colors.black,
                     ),
                   ),
-
                   const SizedBox(height: 40),
 
-                  transparentTextField(
+                  accessiblePasswordField(
                     label: getLang(context, "new_password"),
                     controller: newPasswordController,
-                    obscure: true,
+                    focusNode: newPasswordFocus,
+                    hidePassword: hideNewPassword,
+                    toggleHide: () {
+                      setState(() => hideNewPassword = !hideNewPassword);
+                    },
                   ),
                   const SizedBox(height: 25),
 
-                  transparentTextField(
+                  accessiblePasswordField(
                     label: getLang(context, "confirm_password"),
                     controller: confirmPasswordController,
-                    obscure: true,
+                    focusNode: confirmPasswordFocus,
+                    hidePassword: hideConfirmPassword,
+                    toggleHide: () {
+                      setState(() => hideConfirmPassword = !hideConfirmPassword);
+                    },
                   ),
                   const SizedBox(height: 30),
 
@@ -170,36 +234,24 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
                     width: double.infinity,
                     height: 50,
                     child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: EdgeInsets.zero,
+                      ),
                       onPressed: () {
                         if (_formKey.currentState!.validate()) {
-                          if (newPasswordController.text !=
-                              confirmPasswordController.text) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                               SnackBar(
-                                content: Text(
-                                  getLang(context, "passwords_do_not_match")
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-
-                          // Later: call Firebase updatePassword()
-
-                          ScaffoldMessenger.of(context).showSnackBar(
-                             SnackBar(
-                              content: Text(
-                                getLang(context, "password_reset_successful")
-                              ),
-                            ),
-                          );
-
-                          _goToLogin();
+                          _checkAutoNavigate();
                         }
                       },
-                      child:  Text(
+                      child: Text(
                         getLang(context, "reset_password"),
-                        style: TextStyle(fontSize: 18),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
                   ),
@@ -212,6 +264,268 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     );
   }
 }
+
+/*import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:viora/components/applocal.dart';
+import 'package:viora/screens/login_screen.dart';
+import 'package:viora/screens/welcome_screen.dart';
+
+class ResetPasswordScreen extends StatefulWidget {
+  final String username;
+
+  const ResetPasswordScreen({super.key, required this.username});
+
+  @override
+  State<ResetPasswordScreen> createState() => _ResetPasswordScreenState();
+}
+
+class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
+  final FlutterTts tts = FlutterTts();
+  final _formKey = GlobalKey<FormState>();
+
+  final TextEditingController newPasswordController = TextEditingController();
+  final TextEditingController confirmPasswordController =
+  TextEditingController();
+
+  final FocusNode newPasswordFocus = FocusNode();
+  final FocusNode confirmPasswordFocus = FocusNode();
+
+  late stt.SpeechToText _speech;
+  bool _isListening = false;
+  bool _autoNavigated = false;
+
+  int tapCount = 0;
+  DateTime lastTapTime = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _speech = stt.SpeechToText();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await tts.speak(
+        "Reset password page. "
+            "Tap the new password field to speak your password. "
+            "Then tap confirm password. "
+            "Long press anywhere to stop recording. "
+            "Triple tap to return to welcome page.",
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    tts.stop();
+    _speech.stop();
+
+    newPasswordFocus.dispose();
+    confirmPasswordFocus.dispose();
+
+    super.dispose();
+  }
+
+  // 🎤 Start listening (same pattern everywhere)
+  Future<void> _listenToField(
+      TextEditingController controller, String fieldName) async {
+    if (_isListening) return;
+
+    bool available = await _speech.initialize();
+    if (!available) {
+      await tts.speak("Speech recognition not available");
+      return;
+    }
+
+    setState(() => _isListening = true);
+    await tts.speak("$fieldName field. Speak now.");
+
+    _speech.listen(
+      listenMode: stt.ListenMode.dictation,
+      onResult: (result) {
+        setState(() {
+          controller.text = result.recognizedWords;
+        });
+
+        _checkAutoNavigate();
+      },
+    );
+  }
+
+  // ⛔ Stop listening
+  Future<void> _stopListening() async {
+    if (!_isListening) return;
+    await _speech.stop();
+    setState(() => _isListening = false);
+    await tts.speak("Input recorded");
+  }
+
+  // ✅ Auto navigation when passwords are valid
+  void _checkAutoNavigate() {
+    if (_autoNavigated) return;
+
+    if (newPasswordController.text.isNotEmpty &&
+        confirmPasswordController.text.isNotEmpty) {
+      if (newPasswordController.text !=
+          confirmPasswordController.text) {
+        tts.speak("Passwords do not match. Please try again.");
+        return;
+      }
+
+      _autoNavigated = true;
+
+      Future.delayed(const Duration(milliseconds: 600), () async {
+        await tts.speak("Password reset successful.");
+
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+              (_) => false,
+        );
+      });
+    }
+  }
+
+  // 👆 Triple tap → Welcome
+  void handleTap() {
+    DateTime now = DateTime.now();
+    if (now.difference(lastTapTime) < const Duration(milliseconds: 350)) {
+      tapCount++;
+      if (tapCount == 3) {
+        tapCount = 0;
+        _goToWelcome();
+      }
+    } else {
+      tapCount = 1;
+    }
+    lastTapTime = now;
+  }
+
+  void _goToWelcome() {
+    tts.stop();
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const WelcomeScreen()),
+          (_) => false,
+    );
+  }
+
+  // 🎙️ Voice password field
+  Widget voicePasswordField({
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.black.withOpacity(0.3), width: 1.5),
+      ),
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        readOnly: true,
+        obscureText: true,
+        style: const TextStyle(color: Colors.black),
+        onTap: () async {
+          FocusScope.of(context).requestFocus(focusNode);
+          await _listenToField(controller, label);
+        },
+        validator: (value) =>
+        value == null || value.isEmpty
+            ? '${getLang(context, "please_enter")} $label'
+            : null,
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.black),
+          border: InputBorder.none,
+          suffixIcon: Icon(
+            _isListening ? Icons.mic : Icons.mic_none,
+            color: Colors.black,
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: handleTap,
+      onLongPress: _stopListening,
+      behavior: HitTestBehavior.opaque,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formKey,
+              child: Column(
+                children: [
+                  Text(
+                    getLang(context, "reset_password"),
+                    style: const TextStyle(
+                      fontSize: 36,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+
+                  voicePasswordField(
+                    label: getLang(context, "new_password"),
+                    controller: newPasswordController,
+                    focusNode: newPasswordFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voicePasswordField(
+                    label: getLang(context, "confirm_password"),
+                    controller: confirmPasswordController,
+                    focusNode: confirmPasswordFocus,
+                  ),
+                  const SizedBox(height: 30),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: () {
+                        if (_formKey.currentState!.validate()) {
+                          _checkAutoNavigate();
+                        }
+                      },
+                      child: Text(
+                        getLang(context, "reset_password"),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+ */
+
 
 //without ar-en version
 /*import 'dart:async';

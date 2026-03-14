@@ -1,11 +1,8 @@
-import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/components/applocal.dart';
-import 'package:viora/screens/QandA_screen.dart';
 import 'package:viora/screens/originalFile_screen.dart';
-import 'package:viora/screens/summarizedFile_screen.dart';
 import 'package:viora/widgets/custom_scaffold.dart';
 
 class UploadfileScreen extends StatefulWidget {
@@ -17,13 +14,171 @@ class UploadfileScreen extends StatefulWidget {
 
 class _UploadfileScreenState extends State<UploadfileScreen> {
   final FlutterTts tts = FlutterTts();
-  List<PlatformFile> pickedFiles = [];
+  bool isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await tts.speak(
+        "File upload. Long press to choose your file",
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    tts.stop();
+    super.dispose();
+  }
+
+  /// 🔹 PICK FILE & NAVIGATE
+  Future<void> pickFiles() async {
+    try {
+      setState(() => isLoading = true);
+
+      FilePickerResult? result = await FilePicker.platform.pickFiles(
+        allowMultiple: false,
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'doc', 'docx', 'txt'],
+      );
+
+      if (result != null && result.files.isNotEmpty) {
+        final selectedFile = result.files.first;
+
+        await tts.stop(); // 🔇 stop TTS before navigation
+
+        if (!mounted) return;
+
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => OriginalFileScreen(file: selectedFile),
+          ),
+        );
+      }
+    } catch (e) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: Colors.black,
+          content: Text(
+            "${getLang(context, "error_pick_files")} $e",
+            style: const TextStyle(color: Colors.white),
+          ),
+        ),
+      );
+    } finally {
+      setState(() => isLoading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: pickFiles,
+
+        child: Container(
+          width: double.infinity,
+          height: double.infinity,
+          color: Colors.white,
+          child: Column(
+            children: [
+
+              /// 🔹 SCREEN TITLE
+              Padding(
+                padding: const EdgeInsets.only(top: 70, bottom: 30),
+                child: Text(
+                  getLang(context, "file_upload"),
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black,
+                  ),
+                ),
+              ),
+
+              /// 🔹 BODY
+              Expanded(
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 40),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        isLoading
+                            ? const CircularProgressIndicator(
+                            color: Colors.black)
+                            : SizedBox(
+                          width: 180,
+                          height: 45,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.black,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              padding: EdgeInsets.zero,
+                            ),
+                            onPressed: pickFiles,
+                            child:
+                            Text(getLang(context, "upload_file")),
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+
+                         Text(
+                          getLang(context, "pick_file"),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.black54,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/*import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:viora/components/applocal.dart';
+import 'package:viora/screens/QandA_screen.dart';
+import 'package:viora/screens/login_screen.dart';
+import 'package:viora/screens/originalFile_screen.dart';
+import 'package:viora/screens/summarizedFile_screen.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+class UploadfileScreen extends StatefulWidget {
+  const UploadfileScreen({super.key});
+
+  @override
+  State<UploadfileScreen> createState() => _UploadfileScreenState();
+}
+
+class _UploadfileScreenState extends State<UploadfileScreen> {
+  final FlutterTts tts = FlutterTts();
+  //List<PlatformFile> pickedFiles = [];
   bool isLoading = false;
   PlatformFile? selectedFile;
   int _currentIndex = 0;
 
   late final List<Widget> _pages = [
-    const SizedBox.shrink(), // Upload page handled inline
+    const SizedBox.shrink(),
     OriginalFileScreen(file: null),
     const SummarizedFileScreen(),
     const QandAScreen(),
@@ -40,9 +195,11 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
   @override
   void initState() {
     super.initState();
+
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await Future.delayed(const Duration(milliseconds: 300));
-      _speakPageInstructions();
+      await tts.speak(
+        "File upload. Long press to choose your file",
+      );
     });
   }
 
@@ -52,15 +209,17 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
     super.dispose();
   }
 
-  Future<void> _speakPageInstructions() async {
+  /*Future<void> _speakPageInstructions() async {
     await tts.speak(getLang(context, "file_upload_page"));
   }
+
+   */
 
   void pickFiles() async {
     try {
       setState(() => isLoading = true);
       FilePickerResult? result = await FilePicker.platform.pickFiles(
-        allowMultiple: true,
+        allowMultiple: false,
         type: FileType.custom,
         allowedExtensions: ['pdf', 'doc', 'txt', 'docx'],
       );
@@ -148,9 +307,22 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return CustomScaffold(
-      child: Column(
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          IconButton(
+            icon: const Icon(Icons.exit_to_app, color: Colors.white),
+            onPressed: () async{
+              await FirebaseAuth.instance.signOut();
+              Navigator.pushAndRemoveUntil(
+                context,
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+                    (route) => false, // Remove all previous routes
+              );
+            },
+          ),
           const SizedBox(height: 120),
           Text(
             getLang(context, _pageTitles[_currentIndex]),
@@ -210,8 +382,11 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
   }
 }
 
+ */
 
-/*without tts
+
+/*
+without tts
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:viora/screens/login_screen.dart';

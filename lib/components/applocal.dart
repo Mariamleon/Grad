@@ -31,7 +31,7 @@ class  _AppLocalDelegate extends LocalizationsDelegate<AppLocale> {
   const _AppLocalDelegate() ;
   @override
   bool isSupported(Locale locale) {
-    return ["en" , "ar"].contains(locale.languageCode) ;
+    return ["en" , "ar" , "fr"].contains(locale.languageCode) ;
   }
 
   @override

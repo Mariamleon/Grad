@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:viora/screens/QandA_screen.dart';
+import 'package:viora/screens/homePage_screen.dart';
 import 'package:viora/screens/originalFile_screen.dart';
 import 'package:viora/screens/summarizedFile_screen.dart';
 import 'package:viora/screens/uploadFile_screen.dart';
@@ -30,6 +31,96 @@ class MyApp extends StatelessWidget {
         '/original_file': (context) => const OriginalFileScreen(),
         '/summarized_file': (context) => const SummarizedFileScreen(),
         '/qa_file': (context) => const QandAScreen(),
+        '/home_page' : (context) => const HomeScreen(),
+      },
+
+      localizationsDelegates: [
+        AppLocale.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: [
+        Locale("en", ""),
+        Locale("ar", ""),
+      ],
+      localeResolutionCallback: (currentLang, supportLang){
+        if (currentLang != null) {
+          for (Locale locale in supportLang) {
+            if (locale.languageCode == currentLang.languageCode) {
+              return currentLang;
+            }
+          }
+        }
+        return supportLang.first;
+      },
+    );
+  }
+}
+
+
+/*import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:viora/screens/QandA_screen.dart';
+import 'package:viora/screens/login_screen.dart';
+import 'package:viora/screens/originalFile_screen.dart';
+import 'package:viora/screens/signup_screen.dart';
+import 'package:viora/screens/summarizedFile_screen.dart';
+import 'package:viora/screens/uploadFile_screen.dart';
+import 'package:viora/screens/welcome_screen.dart';
+import 'package:viora/theme/theme.dart';
+import 'package:viora/components/applocal.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'firebase_options.dart';
+
+void main() async{
+  WidgetsFlutterBinding.ensureInitialized();
+  await loadLang();
+  //await Firebase.initializeApp(
+  //  options: DefaultFirebaseOptions.currentPlatform,
+  //);
+  runApp(MyApp());
+}
+
+class MyApp extends StatefulWidget {
+  const MyApp({super.key});
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+class _MyAppState extends State<MyApp> {
+
+  @override
+  void initState(){
+    FirebaseAuth.instance
+        .authStateChanges()
+        .listen((User? user) {
+      if (user == null) {
+        print('===============User is currently signed out!');
+      } else {
+        print('===============User is signed in!');
+      }
+    });
+    super.initState();
+  }
+
+  // This widget is the root of your application.
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      title: 'Viora App',
+      theme: lightMode,
+      initialRoute: '/',
+      routes: {
+        '/': (context) => WelcomeScreen(),
+        "signup" : (context) => SignUpScreen(),
+        "login" : (context) => LoginScreen(),
+        '/upload_file': (context) => UploadfileScreen(),
+        '/original_file': (context) => OriginalFileScreen(),
+        '/summarized_file': (context) => SummarizedFileScreen(),
+        '/qa_file': (context) => QandAScreen(),
       },
 
       localizationsDelegates: [
@@ -54,3 +145,4 @@ class MyApp extends StatelessWidget {
     );
   }
 }
+ */

@@ -12,7 +12,7 @@
   "agree": "I agree to the processing of ",
   "personal" : "Personal data",
   "agree_personal" : "Please agree to the processing of personal data",
-  "forgot_password": "Forgot Password?",
+  "forgot_password": "Forget Password",
   "verify_identity": "Verify Identity",
   "confirm_password": "Confirm Password",
   "file_upload": "File Upload",
@@ -36,5 +36,10 @@
   "original": "Original",
   "summary": "Summary",
   "no_file_selected": "No file selected",
-  "unsupported_file": "Unsupported file type"
+  "unsupported_file": "Unsupported file type",
+  "home_page": "Home Page",
+  "file": "File",
+  "ask_teacher": "Ask Teacher",
+  "focus": "Focus",
+  "pick_file": "Long press anywhere to upload"
 }
