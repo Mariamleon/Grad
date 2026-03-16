@@ -19,12 +19,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   final _formKey = GlobalKey<FormState>();
 
   final TextEditingController usernameController = TextEditingController();
-  final TextEditingController fatherNameController = TextEditingController();
   final TextEditingController motherNameController = TextEditingController();
   final TextEditingController birthCityController = TextEditingController();
 
   final FocusNode usernameFocus = FocusNode();
-  final FocusNode fatherFocus = FocusNode();
   final FocusNode motherFocus = FocusNode();
   final FocusNode cityFocus = FocusNode();
 
@@ -58,7 +56,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     _speech.stop();
 
     usernameFocus.dispose();
-    fatherFocus.dispose();
     motherFocus.dispose();
     cityFocus.dispose();
 
@@ -111,7 +108,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     if (_autoNavigated) return;
 
     if (usernameController.text.isNotEmpty &&
-        fatherNameController.text.isNotEmpty &&
         motherNameController.text.isNotEmpty &&
         birthCityController.text.isNotEmpty) {
       _autoNavigated = true;
@@ -231,13 +227,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     label: getLang(context, "username"),
                     controller: usernameController,
                     focusNode: usernameFocus,
-                  ),
-                  const SizedBox(height: 25),
-
-                  voiceTextField(
-                    label: getLang(context, "father_name"),
-                    controller: fatherNameController,
-                    focusNode: fatherFocus,
                   ),
                   const SizedBox(height: 25),
 
