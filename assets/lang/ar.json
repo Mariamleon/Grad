@@ -42,7 +42,8 @@
   "ask_teacher": "اسأل المعلم",
   "focus": "تركيز",
   "pick_file": "اضغط مطولًا في أي مكان لرفع الملف",
-  "signup_volunteer": "إنشاء حساب"
+  "signup_volunteer": "إنشاء حساب",
+  "name" : "الاسم"
 
 
 }

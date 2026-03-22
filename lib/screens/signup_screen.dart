@@ -1,4 +1,687 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:viora/components/applocal.dart';
+import 'package:viora/screens/homePage_screen.dart';
+
+class SignUpUser extends StatefulWidget {
+  const SignUpUser({super.key});
+
+  @override
+  State<SignUpUser> createState() => _SignUpUserState();
+}
+
+class _SignUpUserState extends State<SignUpUser> {
+  final _formSignupKey = GlobalKey<FormState>();
+
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController usernameController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+  final TextEditingController motherNameController = TextEditingController();
+  final TextEditingController birthCityController = TextEditingController();
+
+  final FocusNode nameFocus = FocusNode();
+  final FocusNode usernameFocus = FocusNode();
+  final FocusNode passwordFocus = FocusNode();
+  final FocusNode motherFocus = FocusNode();
+  final FocusNode cityFocus = FocusNode();
+
+  bool _isPasswordHidden = true;
+  bool _isLoading = false;
+
+  static const String baseUrl = 'http://192.168.1.9:5000';
+
+  @override
+  void dispose() {
+    nameFocus.dispose();
+    usernameFocus.dispose();
+    passwordFocus.dispose();
+    motherFocus.dispose();
+    cityFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _signupUser() async {
+    if (!_formSignupKey.currentState!.validate()) return;
+
+    setState(() => _isLoading = true);
+
+    final url = Uri.parse('$baseUrl/api/Account/signup');
+
+    try {
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          "name": nameController.text.trim(),
+          "email": usernameController.text.trim(),
+          "password": passwordController.text.trim(),
+          "motherName": motherNameController.text.trim(),
+          "birthCity": birthCityController.text.trim(),
+          "isHelper": 0, // Regular user
+        }),
+      );
+
+      setState(() => _isLoading = false);
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final data = jsonDecode(response.body);
+
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('accessToken', data['accessToken']);
+        await prefs.setString('refreshToken', data['refreshToken']);
+
+        if (!mounted) return;
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+              (_) => false,
+        );
+      } else {
+        String message = 'Signup failed';
+        try {
+          final data = jsonDecode(response.body);
+          if (data['message'] != null) message = data['message'];
+        } catch (_) {}
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+      }
+    } catch (e) {
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Connection error: $e')),
+      );
+    }
+  }
+
+  Widget normalTextField({
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    bool obscure = false,
+    bool isPasswordField = false,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Colors.black.withOpacity(0.3),
+          width: 1.5,
+        ),
+      ),
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        obscureText: isPasswordField ? _isPasswordHidden : obscure,
+        style: const TextStyle(color: Colors.black),
+        onTap: () => FocusScope.of(context).requestFocus(focusNode),
+        validator: (value) =>
+        value == null || value.isEmpty
+            ? '${getLang(context, "please_enter")} $label'
+            : null,
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.black),
+          border: InputBorder.none,
+          suffixIcon: isPasswordField
+              ? IconButton(
+            icon: Icon(
+              _isPasswordHidden ? Icons.visibility_off : Icons.visibility,
+              color: Colors.black,
+            ),
+            onPressed: () {
+              setState(() => _isPasswordHidden = !_isPasswordHidden);
+            },
+          )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formSignupKey,
+            child: Column(
+              children: [
+                Text(
+                  getLang(context, "signup_user"),
+                  style: const TextStyle(
+                    fontSize: 40,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black,
+                  ),
+                ),
+                const SizedBox(height: 40),
+
+                normalTextField(
+                  label: getLang(context, "name"),
+                  controller: nameController,
+                  focusNode: nameFocus,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "username"),
+                  controller: usernameController,
+                  focusNode: usernameFocus,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "password"),
+                  controller: passwordController,
+                  focusNode: passwordFocus,
+                  obscure: true,
+                  isPasswordField: true,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "mother_name"),
+                  controller: motherNameController,
+                  focusNode: motherFocus,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "city_birth"),
+                  controller: birthCityController,
+                  focusNode: cityFocus,
+                ),
+                const SizedBox(height: 30),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 55,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: _isLoading ? null : _signupUser,
+                    child: _isLoading
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : Text(
+                      getLang(context, "signup"),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+//with backend+without refsresh tokens
+/*import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:viora/components/applocal.dart';
+import 'package:viora/screens/login_screen.dart';
+import 'package:viora/screens/welcome_screen.dart';
+import 'package:viora/screens/signup_volunteer.dart';
+
+class SignUpScreen extends StatefulWidget {
+  const SignUpScreen({super.key});
+
+  @override
+  State<SignUpScreen> createState() => _SignUpScreenState();
+}
+
+class _SignUpScreenState extends State<SignUpScreen> {
+  final FlutterTts tts = FlutterTts();
+  final _formSignupKey = GlobalKey<FormState>();
+
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController emailController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+  final TextEditingController motherNameController = TextEditingController();
+  final TextEditingController birthCityController = TextEditingController();
+
+  final FocusNode nameFocus = FocusNode();
+  final FocusNode emailFocus = FocusNode();
+  final FocusNode passwordFocus = FocusNode();
+  final FocusNode motherFocus = FocusNode();
+  final FocusNode cityFocus = FocusNode();
+
+  late stt.SpeechToText _speech;
+  bool _isListening = false;
+  bool _autoNavigated = false;
+  bool _isPasswordHidden = true;
+  bool _isLoading = false;
+
+  int tapCount = 0;
+  DateTime lastTapTime = DateTime.now();
+
+  // 🔴 Change this to your real backend URL
+  static const String baseUrl = 'http://192.168.1.9:5000';
+
+  @override
+  void initState() {
+    super.initState();
+    _speech = stt.SpeechToText();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await tts.speak(
+        "Signup page. Tap a field to type or press the microphone to speak."
+            " Long press anywhere to stop recording."
+            " Triple tap to return to welcome page.",
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    tts.stop();
+    _speech.stop();
+
+    nameController.dispose();
+    emailController.dispose();
+    passwordController.dispose();
+    motherNameController.dispose();
+    birthCityController.dispose();
+
+    nameFocus.dispose();
+    emailFocus.dispose();
+    passwordFocus.dispose();
+    motherFocus.dispose();
+    cityFocus.dispose();
+
+    super.dispose();
+  }
+
+  Future<void> _listenToField(
+      TextEditingController controller,
+      String fieldName,
+      ) async {
+    if (_isListening) return;
+
+    bool available = await _speech.initialize();
+    if (!available) {
+      await tts.speak("Speech recognition not available");
+      return;
+    }
+
+    setState(() => _isListening = true);
+    await tts.speak("$fieldName field. Speak now.");
+
+    _speech.listen(
+      listenMode: stt.ListenMode.dictation,
+      onResult: (result) {
+        setState(() {
+          controller.text = result.recognizedWords;
+        });
+        _checkAutoNavigate();
+      },
+    );
+  }
+
+  Future<void> _stopListening() async {
+    if (!_isListening) return;
+    await _speech.stop();
+    setState(() => _isListening = false);
+    await tts.speak("Input recorded");
+  }
+
+  void _checkAutoNavigate() {
+    if (_autoNavigated) return;
+
+    if (nameController.text.isNotEmpty &&
+        emailController.text.isNotEmpty &&
+        passwordController.text.isNotEmpty &&
+        motherNameController.text.isNotEmpty &&
+        birthCityController.text.isNotEmpty) {
+      _autoNavigated = true;
+    }
+  }
+
+  void handleTap() {
+    DateTime now = DateTime.now();
+    if (now.difference(lastTapTime) < const Duration(milliseconds: 350)) {
+      tapCount++;
+      if (tapCount == 3) {
+        tapCount = 0;
+        _navigateToWelcome();
+      }
+    } else {
+      tapCount = 1;
+    }
+    lastTapTime = now;
+  }
+
+  void _navigateToWelcome() {
+    tts.stop();
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const WelcomeScreen()),
+          (_) => false,
+    );
+  }
+
+  void _navigateToLogin() {
+    tts.stop();
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(
+          username: emailController.text,
+          password: passwordController.text,
+        ),
+      ),
+          (_) => false,
+    );
+  }
+
+  void _navigateToVolunteerSignup() {
+    tts.stop();
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const SignUpVolunteer(),
+      ),
+    );
+  }
+
+  Future<void> _registerUser() async {
+    if (!_formSignupKey.currentState!.validate()) return;
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    final url = Uri.parse('$baseUrl/api/Account/register');
+
+    try {
+      final response = await http.post(
+        url,
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'displayName': nameController.text.trim(),
+          'email': emailController.text.trim(),
+          'password': passwordController.text.trim(),
+          'motherName': motherNameController.text.trim(),
+          'cityOfBirth': birthCityController.text.trim(),
+          'isHelper': false,
+        }),
+      );
+
+      setState(() {
+        _isLoading = false;
+      });
+
+      if (response.statusCode == 200) {
+        await tts.speak("Sign up successful");
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('SignUp Successfully')),
+        );
+
+        _navigateToLogin();
+      } else if (response.statusCode == 400) {
+        String message = 'Failed to SignUp';
+
+        try {
+          final data = jsonDecode(response.body);
+          if (data is Map && data['message'] != null) {
+            message = data['message'].toString();
+          }
+        } catch (_) {}
+
+        await tts.speak("Sign up failed");
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+      } else {
+        await tts.speak("Something went wrong");
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error: ${response.statusCode}'),
+          ),
+        );
+      }
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+      });
+
+      await tts.speak("Connection error");
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Connection error: $e')),
+      );
+    }
+  }
+
+  Widget voiceTextField({
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    bool obscure = false,
+    bool isPasswordField = false,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.black.withOpacity(0.3), width: 1.5),
+      ),
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        obscureText: isPasswordField ? _isPasswordHidden : obscure,
+        style: const TextStyle(color: Colors.black),
+        keyboardType: label.toLowerCase().contains('username')
+            ? TextInputType.emailAddress
+            : TextInputType.text,
+        onTap: () {
+          FocusScope.of(context).requestFocus(focusNode);
+        },
+        onChanged: (value) {
+          _checkAutoNavigate();
+        },
+        validator: (value) {
+          if (value == null || value.isEmpty) {
+            return '${getLang(context, "please_enter")} $label';
+          }
+
+          if (label.toLowerCase().contains('username')) {
+            final emailRegex =
+            RegExp(r'^[\w\-\.]+@([\w\-]+\.)+[\w\-]{2,4}$');
+            if (!emailRegex.hasMatch(value.trim())) {
+              return 'Please enter a valid email';
+            }
+          }
+
+          return null;
+        },
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.black),
+          border: InputBorder.none,
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isPasswordField)
+                IconButton(
+                  icon: Icon(
+                    _isPasswordHidden
+                        ? Icons.visibility_off
+                        : Icons.visibility,
+                    color: Colors.black,
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _isPasswordHidden = !_isPasswordHidden;
+                    });
+                  },
+                ),
+              IconButton(
+                icon: Icon(
+                  _isListening ? Icons.mic : Icons.mic_none,
+                  color: Colors.black,
+                ),
+                onPressed: () async {
+                  await _listenToField(controller, label);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: handleTap,
+      onLongPress: _stopListening,
+      behavior: HitTestBehavior.opaque,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formSignupKey,
+              child: Column(
+                children: [
+                  Text(
+                    getLang(context, "signup"),
+                    style: const TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+
+                  voiceTextField(
+                    label: getLang(context, "name"),
+                    controller: nameController,
+                    focusNode: nameFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "username"),
+                    controller:emailController,
+                    focusNode: emailFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "password"),
+                    controller: passwordController,
+                    focusNode: passwordFocus,
+                    obscure: true,
+                    isPasswordField: true,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "mother_name"),
+                    controller: motherNameController,
+                    focusNode: motherFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "city_birth"),
+                    controller: birthCityController,
+                    focusNode: cityFocus,
+                  ),
+                  const SizedBox(height: 30),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 55,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        padding: EdgeInsets.zero,
+                      ),
+                      onPressed: _isLoading ? null : _registerUser,
+                      child: _isLoading
+                          ? const SizedBox(
+                        height: 22,
+                        width: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                          : Text(
+                        getLang(context, "signup"),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  TextButton(
+                    onPressed: _navigateToVolunteerSignup,
+                    child: const Text(
+                      "Sign Up as Volunteer",
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: Colors.black,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+ */
+
+/*import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
@@ -18,11 +701,395 @@ class _SignUpScreenState extends State<SignUpScreen> {
   final FlutterTts tts = FlutterTts();
   final _formSignupKey = GlobalKey<FormState>();
 
+  final TextEditingController nameController = TextEditingController();
   final TextEditingController usernameController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
   final TextEditingController motherNameController = TextEditingController();
   final TextEditingController birthCityController = TextEditingController();
 
+  final FocusNode nameFocus = FocusNode();
+  final FocusNode usernameFocus = FocusNode();
+  final FocusNode passwordFocus = FocusNode();
+  final FocusNode motherFocus = FocusNode();
+  final FocusNode cityFocus = FocusNode();
+
+  late stt.SpeechToText _speech;
+  bool _isListening = false;
+  bool _autoNavigated = false;
+  bool _isPasswordHidden = true;
+
+  int tapCount = 0;
+  DateTime lastTapTime = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _speech = stt.SpeechToText();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await tts.speak(
+          "Signup page. Tap a field to type or press the microphone to speak. "
+              "For username, you can say for example Maria dot Ebeid. "
+              "Long press anywhere to stop recording."
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    tts.stop();
+    _speech.stop();
+
+    nameFocus.dispose();
+    usernameFocus.dispose();
+    passwordFocus.dispose();
+    motherFocus.dispose();
+    cityFocus.dispose();
+
+    super.dispose();
+  }
+
+  // 🔤 Username formatter
+  String formatUsername(String input) {
+    String text = input.toLowerCase().trim();
+
+    text = text.replaceAll(" dot ", ".");
+    text = text.replaceAll(" underscore ", "_");
+    text = text.replaceAll(" dash ", "-");
+
+    text = text.replaceAll(" ", "");
+    text = text.replaceAll(RegExp(r'[^a-z0-9._-]'), '');
+
+    return text;
+  }
+
+  // 🎤 Voice input
+  Future<void> _listenToField(
+      TextEditingController controller, String fieldName) async {
+    if (_isListening) return;
+
+    bool available = await _speech.initialize();
+    if (!available) {
+      await tts.speak("Speech recognition not available");
+      return;
+    }
+
+    setState(() => _isListening = true);
+    await tts.speak("$fieldName field. Speak now.");
+
+    _speech.listen(
+      listenMode: stt.ListenMode.dictation,
+      onResult: (result) async {
+        String spokenText = result.recognizedWords;
+
+        // 👇 Apply username formatting
+        if (fieldName.toLowerCase().contains("username")) {
+          spokenText = formatUsername(spokenText);
+          await tts.speak("Username recorded as $spokenText");
+        }
+
+        setState(() {
+          controller.text = spokenText;
+
+          controller.selection = TextSelection.fromPosition(
+            TextPosition(offset: controller.text.length),
+          );
+        });
+
+        _checkAutoNavigate();
+      },
+    );
+  }
+
+  // ⛔ Stop listening
+  Future<void> _stopListening() async {
+    if (!_isListening) return;
+    await _speech.stop();
+    setState(() => _isListening = false);
+    await tts.speak("Input recorded");
+  }
+
+  // ✅ Auto navigation
+  void _checkAutoNavigate() {
+    if (_autoNavigated) return;
+
+    if (nameController.text.isNotEmpty &&
+        usernameController.text.isNotEmpty &&
+        passwordController.text.isNotEmpty &&
+        motherNameController.text.isNotEmpty &&
+        birthCityController.text.isNotEmpty) {
+
+      _autoNavigated = true;
+
+      Future.delayed(const Duration(seconds: 1), () async {
+        await tts.speak("All information received. Moving to login page.");
+        _navigateToLogin();
+      });
+    }
+  }
+
+  // 👆 Triple tap → Welcome
+  void handleTap() {
+    DateTime now = DateTime.now();
+    if (now.difference(lastTapTime) < const Duration(milliseconds: 350)) {
+      tapCount++;
+      if (tapCount == 3) {
+        tapCount = 0;
+        _navigateToWelcome();
+      }
+    } else {
+      tapCount = 1;
+    }
+    lastTapTime = now;
+  }
+
+  void _navigateToWelcome() {
+    tts.stop();
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const WelcomeScreen()),
+          (_) => false,
+    );
+  }
+
+  void _navigateToLogin() {
+    tts.stop();
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(
+          username: usernameController.text,
+          password: passwordController.text,
+        ),
+      ),
+          (_) => false,
+    );
+  }
+
+  void _navigateToVolunteerSignup() {
+    tts.stop();
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const SignUpVolunteer()),
+    );
+  }
+
+  Widget voiceTextField({
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    bool obscure = false,
+    bool isPasswordField = false,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.black.withOpacity(0.3), width: 1.5),
+      ),
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        obscureText: isPasswordField ? _isPasswordHidden : obscure,
+        style: const TextStyle(color: Colors.black),
+
+        onTap: () {
+          FocusScope.of(context).requestFocus(focusNode);
+        },
+
+        onChanged: (value) {
+          _checkAutoNavigate();
+        },
+
+        validator: (value) =>
+        value == null || value.isEmpty
+            ? '${getLang(context, "please_enter")} $label'
+            : null,
+
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.black),
+          border: InputBorder.none,
+
+          suffixIcon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isPasswordField)
+                IconButton(
+                  icon: Icon(
+                    _isPasswordHidden
+                        ? Icons.visibility_off
+                        : Icons.visibility,
+                    color: Colors.black,
+                  ),
+                  onPressed: () async {
+                    setState(() {
+                      _isPasswordHidden = !_isPasswordHidden;
+                    });
+
+                    await tts.speak(
+                        _isPasswordHidden ? "Password hidden" : "Password visible"
+                    );
+                  },
+                ),
+
+              IconButton(
+                icon: Icon(
+                  _isListening ? Icons.mic : Icons.mic_none,
+                  color: Colors.black,
+                ),
+                onPressed: () async {
+                  await _listenToField(controller, label);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: handleTap,
+      onLongPress: _stopListening,
+      behavior: HitTestBehavior.opaque,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
+          child: SingleChildScrollView(
+            child: Form(
+              key: _formSignupKey,
+              child: Column(
+                children: [
+                  Text(
+                    getLang(context, "signup"),
+                    style: const TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.black,
+                    ),
+                  ),
+                  const SizedBox(height: 40),
+
+                  voiceTextField(
+                    label: getLang(context, "name"),
+                    controller: nameController,
+                    focusNode: nameFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "username"),
+                    controller: usernameController,
+                    focusNode: usernameFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "password"),
+                    controller: passwordController,
+                    focusNode: passwordFocus,
+                    obscure: true,
+                    isPasswordField: true,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "mother_name"),
+                    controller: motherNameController,
+                    focusNode: motherFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
+                    label: getLang(context, "city_birth"),
+                    controller: birthCityController,
+                    focusNode: cityFocus,
+                  ),
+
+                  const SizedBox(height: 30),
+
+                  SizedBox(
+                    width: double.infinity,
+                    height: 55,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () {
+                        if (_formSignupKey.currentState!.validate()) {
+                          _navigateToLogin();
+                        }
+                      },
+                      child: Text(
+                        getLang(context, "signup"),
+                        style: const TextStyle(
+                          fontSize: 18,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  TextButton(
+                    onPressed: _navigateToVolunteerSignup,
+                    child: const Text(
+                      "Sign Up as Volunteer",
+                      style: TextStyle(
+                        fontSize: 16,
+                        color: Colors.black,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+ */
+
+//without username formatting
+/*import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:viora/components/applocal.dart';
+import 'package:viora/screens/login_screen.dart';
+import 'package:viora/screens/welcome_screen.dart';
+import 'package:viora/screens/signup_volunteer.dart';
+
+class SignUpScreen extends StatefulWidget {
+  const SignUpScreen({super.key});
+
+  @override
+  State<SignUpScreen> createState() => _SignUpScreenState();
+}
+
+class _SignUpScreenState extends State<SignUpScreen> {
+  final FlutterTts tts = FlutterTts();
+  final _formSignupKey = GlobalKey<FormState>();
+
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController usernameController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+  final TextEditingController motherNameController = TextEditingController();
+  final TextEditingController birthCityController = TextEditingController();
+
+  final FocusNode nameFocus = FocusNode();
   final FocusNode usernameFocus = FocusNode();
   final FocusNode passwordFocus = FocusNode();
   final FocusNode motherFocus = FocusNode();
@@ -55,6 +1122,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
     tts.stop();
     _speech.stop();
 
+    nameFocus.dispose();
     usernameFocus.dispose();
     passwordFocus.dispose();
     motherFocus.dispose();
@@ -101,7 +1169,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
   void _checkAutoNavigate() {
     if (_autoNavigated) return;
 
-    if (usernameController.text.isNotEmpty &&
+    if (nameController.text.isNotEmpty &&
+        usernameController.text.isNotEmpty &&
         passwordController.text.isNotEmpty &&
         motherNameController.text.isNotEmpty &&
         birthCityController.text.isNotEmpty) {
@@ -254,6 +1323,13 @@ class _SignUpScreenState extends State<SignUpScreen> {
                   const SizedBox(height: 40),
 
                   voiceTextField(
+                    label: getLang(context, "name"),
+                    controller: nameController,
+                    focusNode: nameFocus,
+                  ),
+                  const SizedBox(height: 25),
+
+                  voiceTextField(
                     label: getLang(context, "username"),
                     controller: usernameController,
                     focusNode: usernameFocus,
@@ -332,6 +1408,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
     );
   }
 }
+
+ */
 
 //without volunteer
 /*import 'dart:async';

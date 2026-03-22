@@ -85,7 +85,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
         _stopReminder();
         Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const SignUpScreen()),
+          MaterialPageRoute(builder: (_) => const SignUpUser()),
         );
       } else if (tapCount == 2) {
         await flutterTts.stop();
@@ -169,7 +169,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                         Navigator.push(
                           context,
                           MaterialPageRoute(
-                              builder: (_) => const SignUpScreen()),
+                              builder: (_) => const SignUpUser()),
                         );
                       },
                       child:  Text(

@@ -1,4 +1,541 @@
 import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:viora/components/applocal.dart';
+import 'package:viora/screens/homePage_screen.dart';
+
+class SignUpVolunteer extends StatefulWidget {
+  const SignUpVolunteer({super.key});
+
+  @override
+  State<SignUpVolunteer> createState() => _SignUpVolunteerState();
+}
+
+class _SignUpVolunteerState extends State<SignUpVolunteer> {
+  final _formSignupKey = GlobalKey<FormState>();
+
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController usernameController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+  final TextEditingController motherNameController = TextEditingController();
+  final TextEditingController birthCityController = TextEditingController();
+
+  final FocusNode nameFocus = FocusNode();
+  final FocusNode usernameFocus = FocusNode();
+  final FocusNode passwordFocus = FocusNode();
+  final FocusNode motherFocus = FocusNode();
+  final FocusNode cityFocus = FocusNode();
+
+  bool _isPasswordHidden = true;
+  bool _isLoading = false;
+  bool _autoNavigated = false;
+
+  // ✅ Backend URL
+  static const String baseUrl = 'http://192.168.1.9:5000';
+
+  @override
+  void dispose() {
+    nameFocus.dispose();
+    usernameFocus.dispose();
+    passwordFocus.dispose();
+    motherFocus.dispose();
+    cityFocus.dispose();
+    super.dispose();
+  }
+
+  // 🔴 SIGNUP FUNCTION
+  Future<void> _signupUser() async {
+    if (!_formSignupKey.currentState!.validate()) return;
+
+    setState(() => _isLoading = true);
+
+    final url = Uri.parse('$baseUrl/api/Account/signup');
+
+    try {
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'name': nameController.text.trim(),
+          'email': usernameController.text.trim(),
+          'password': passwordController.text.trim(),
+          'motherName': motherNameController.text.trim(),
+          'birthCity': birthCityController.text.trim(),
+          'isHelper': 1, // ✅ mark as helper
+        }),
+      );
+
+      setState(() => _isLoading = false);
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final data = jsonDecode(response.body);
+
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('accessToken', data['accessToken']);
+        await prefs.setString('refreshToken', data['refreshToken']);
+
+        // Navigate directly to HomeScreen
+        if (!mounted) return;
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const HomeScreen()),
+              (_) => false,
+        );
+      } else {
+        String message = 'Signup failed';
+        try {
+          final data = jsonDecode(response.body);
+          if (data['message'] != null) message = data['message'];
+        } catch (_) {}
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+      }
+    } catch (e) {
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Connection error: $e')),
+      );
+    }
+  }
+
+  // ✅ Auto navigation if all fields are filled
+  void _checkAutoNavigate() {
+    if (_autoNavigated) return;
+
+    if (nameController.text.isNotEmpty &&
+        usernameController.text.isNotEmpty &&
+        passwordController.text.isNotEmpty &&
+        motherNameController.text.isNotEmpty &&
+        birthCityController.text.isNotEmpty) {
+      _autoNavigated = true;
+
+      Future.delayed(const Duration(milliseconds: 600), _signupUser);
+    }
+  }
+
+  // 🔹 Normal text field widget
+  Widget normalTextField({
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    bool obscure = false,
+    bool isPasswordField = false,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Colors.black.withOpacity(0.3),
+          width: 1.5,
+        ),
+      ),
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        obscureText: isPasswordField ? _isPasswordHidden : obscure,
+        style: const TextStyle(color: Colors.black),
+        onTap: () => FocusScope.of(context).requestFocus(focusNode),
+        onChanged: (value) => _checkAutoNavigate(),
+        validator: (value) =>
+        value == null || value.isEmpty
+            ? '${getLang(context, "please_enter")} $label'
+            : null,
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.black),
+          border: InputBorder.none,
+          suffixIcon: isPasswordField
+              ? IconButton(
+            icon: Icon(
+              _isPasswordHidden ? Icons.visibility_off : Icons.visibility,
+              color: Colors.black,
+            ),
+            onPressed: () {
+              setState(() => _isPasswordHidden = !_isPasswordHidden);
+            },
+          )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formSignupKey,
+            child: Column(
+              children: [
+                Text(
+                  getLang(context, "signup_volunteer"),
+                  style: const TextStyle(
+                    fontSize: 40,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black,
+                  ),
+                ),
+                const SizedBox(height: 40),
+
+                normalTextField(
+                  label: getLang(context, "name"),
+                  controller: nameController,
+                  focusNode: nameFocus,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "username"),
+                  controller: usernameController,
+                  focusNode: usernameFocus,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "password"),
+                  controller: passwordController,
+                  focusNode: passwordFocus,
+                  obscure: true,
+                  isPasswordField: true,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "mother_name"),
+                  controller: motherNameController,
+                  focusNode: motherFocus,
+                ),
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "city_birth"),
+                  controller: birthCityController,
+                  focusNode: cityFocus,
+                ),
+                const SizedBox(height: 30),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 55,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: _isLoading ? null : _signupUser,
+                    child: _isLoading
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : Text(
+                      getLang(context, "signup"),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+//without refresh token
+/*
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:viora/components/applocal.dart';
+import 'package:viora/screens/login_screen.dart';
+
+class SignUpVolunteer extends StatefulWidget {
+  const SignUpVolunteer({super.key});
+
+  @override
+  State<SignUpVolunteer> createState() => _SignUpVolunteerState();
+}
+
+class _SignUpVolunteerState extends State<SignUpVolunteer> {
+  final _formSignupKey = GlobalKey<FormState>();
+
+  final TextEditingController nameController = TextEditingController();
+  final TextEditingController usernameController = TextEditingController();
+  final TextEditingController passwordController = TextEditingController();
+  final TextEditingController motherNameController = TextEditingController();
+  final TextEditingController birthCityController = TextEditingController();
+
+  final FocusNode nameFocus = FocusNode();
+  final FocusNode usernameFocus = FocusNode();
+  final FocusNode passwordFocus = FocusNode();
+  final FocusNode motherFocus = FocusNode();
+  final FocusNode cityFocus = FocusNode();
+
+  bool _isPasswordHidden = true;
+  bool _isLoading = false;
+
+  // ✅ Backend URL
+  static const String baseUrl = 'http://192.168.1.9:5000';
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    usernameController.dispose();
+    passwordController.dispose();
+    motherNameController.dispose();
+    birthCityController.dispose();
+
+    nameFocus.dispose();
+    usernameFocus.dispose();
+    passwordFocus.dispose();
+    motherFocus.dispose();
+    cityFocus.dispose();
+
+    super.dispose();
+  }
+
+  // 🔴 REGISTER VOLUNTEER
+  Future<void> _registerVolunteer() async {
+    if (!_formSignupKey.currentState!.validate()) return;
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    final url = Uri.parse('$baseUrl/api/Account/register');
+
+    try {
+      final response = await http.post(
+        url,
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'displayName': nameController.text.trim(),
+          'email': usernameController.text.trim(),
+          'password': passwordController.text.trim(),
+          'motherName': motherNameController.text.trim(),
+          'cityOfBirth': birthCityController.text.trim(),
+          'isHelper': true, // ✅ IMPORTANT
+        }),
+      );
+
+      setState(() {
+        _isLoading = false;
+      });
+
+      if (response.statusCode == 200) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Volunteer Registered Successfully')),
+        );
+
+        _navigateToLogin();
+      } else if (response.statusCode == 400) {
+        String message = 'Failed to register';
+
+        try {
+          final data = jsonDecode(response.body);
+          if (data['message'] != null) {
+            message = data['message'];
+          }
+        } catch (_) {}
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(message)),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: ${response.statusCode}')),
+        );
+      }
+    } catch (e) {
+      setState(() {
+        _isLoading = false;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Connection error: $e')),
+      );
+    }
+  }
+
+  void _navigateToLogin() {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => LoginScreen(
+          username: usernameController.text,
+          password: passwordController.text,
+        ),
+      ),
+          (_) => false,
+    );
+  }
+
+  Widget normalTextField({
+    required String label,
+    required TextEditingController controller,
+    required FocusNode focusNode,
+    bool obscure = false,
+    bool isPasswordField = false,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Colors.black.withOpacity(0.3),
+          width: 1.5,
+        ),
+      ),
+      child: TextFormField(
+        controller: controller,
+        focusNode: focusNode,
+        obscureText: isPasswordField ? _isPasswordHidden : obscure,
+        style: const TextStyle(color: Colors.black),
+        onChanged: (value) {},
+        validator: (value) =>
+        value == null || value.isEmpty
+            ? '${getLang(context, "please_enter")} $label'
+            : null,
+        decoration: InputDecoration(
+          labelText: label,
+          labelStyle: const TextStyle(color: Colors.black),
+          border: InputBorder.none,
+          suffixIcon: isPasswordField
+              ? IconButton(
+            icon: Icon(
+              _isPasswordHidden
+                  ? Icons.visibility_off
+                  : Icons.visibility,
+              color: Colors.black,
+            ),
+            onPressed: () {
+              setState(() {
+                _isPasswordHidden = !_isPasswordHidden;
+              });
+            },
+          )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      body: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
+        child: SingleChildScrollView(
+          child: Form(
+            key: _formSignupKey,
+            child: Column(
+              children: [
+                Text(
+                  getLang(context, "signup_volunteer"),
+                  style: const TextStyle(
+                    fontSize: 40,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black,
+                  ),
+                ),
+                const SizedBox(height: 40),
+
+                // ✅ FIXED (was wrong before)
+                normalTextField(
+                  label: getLang(context, "name"),
+                  controller: nameController,
+                  focusNode: nameFocus,
+                ),
+
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "username"),
+                  controller: usernameController,
+                  focusNode: usernameFocus,
+                ),
+
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "password"),
+                  controller: passwordController,
+                  focusNode: passwordFocus,
+                  obscure: true,
+                  isPasswordField: true,
+                ),
+
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "mother_name"),
+                  controller: motherNameController,
+                  focusNode: motherFocus,
+                ),
+
+                const SizedBox(height: 25),
+
+                normalTextField(
+                  label: getLang(context, "city_birth"),
+                  controller: birthCityController,
+                  focusNode: cityFocus,
+                ),
+
+                const SizedBox(height: 30),
+
+                SizedBox(
+                  width: double.infinity,
+                  height: 55,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: _isLoading ? null : _registerVolunteer,
+                    child: _isLoading
+                        ? const CircularProgressIndicator(
+                      color: Colors.white,
+                    )
+                        : Text(
+                      getLang(context, "signup"),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+ */
+
+//without backend
+/*import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:viora/components/applocal.dart';
 import 'package:viora/screens/login_screen.dart';
@@ -15,11 +552,13 @@ class _SignUpVolunteerState extends State<SignUpVolunteer> {
 
   final _formSignupKey = GlobalKey<FormState>();
 
+  final TextEditingController nameController = TextEditingController();
   final TextEditingController usernameController = TextEditingController();
   final TextEditingController passwordController = TextEditingController();
   final TextEditingController motherNameController = TextEditingController();
   final TextEditingController birthCityController = TextEditingController();
 
+  final FocusNode nameFocus = FocusNode();
   final FocusNode usernameFocus = FocusNode();
   final FocusNode passwordFocus = FocusNode();
   final FocusNode motherFocus = FocusNode();
@@ -31,6 +570,7 @@ class _SignUpVolunteerState extends State<SignUpVolunteer> {
   @override
   void dispose() {
 
+    nameFocus.dispose();
     usernameFocus.dispose();
     passwordFocus.dispose();
     motherFocus.dispose();
@@ -44,7 +584,8 @@ class _SignUpVolunteerState extends State<SignUpVolunteer> {
 
     if (_autoNavigated) return;
 
-    if (usernameController.text.isNotEmpty &&
+    if (nameController.text.isNotEmpty &&
+        usernameController.text.isNotEmpty &&
         passwordController.text.isNotEmpty &&
         motherNameController.text.isNotEmpty &&
         birthCityController.text.isNotEmpty) {
@@ -164,6 +705,14 @@ class _SignUpVolunteerState extends State<SignUpVolunteer> {
                 const SizedBox(height: 40),
 
                 normalTextField(
+                  label: getLang(context, "name"),
+                  controller: usernameController,
+                  focusNode: usernameFocus,
+                ),
+
+                const SizedBox(height: 25),
+
+                normalTextField(
                   label: getLang(context, "username"),
                   controller: usernameController,
                   focusNode: usernameFocus,
@@ -235,6 +784,8 @@ class _SignUpVolunteerState extends State<SignUpVolunteer> {
     );
   }
 }
+
+ */
 
 /*import 'dart:async';
 import 'package:flutter/material.dart';
