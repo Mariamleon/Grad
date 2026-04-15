@@ -1,5 +1,163 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  final FlutterTts tts = FlutterTts();
+
+  @override
+  void initState() {
+    super.initState();
+    tts.setLanguage("en-US");
+    tts.setSpeechRate(0.45);
+  }
+
+  Future<void> speak(String text) async {
+    await tts.stop();
+    await tts.speak(text);
+  }
+
+  /// ✅ Fixed accessible button
+  Widget accessibleButton({
+    required String imagePath,
+    required String label,
+    VoidCallback? onTap,
+  }) {
+    return Semantics(
+      label: label,
+      hint: "Double tap to open $label",
+      button: true,
+      child: Focus(
+        onFocusChange: (hasFocus) {
+          if (hasFocus) {
+            speak(label); // 🔊 speak on focus (TalkBack)
+          }
+        },
+        child: InkWell(
+          onTap: () {
+            speak(label); // 🔊 speak on tap
+            if (onTap != null) {
+              onTap();
+            }
+          },
+          borderRadius: BorderRadius.circular(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Image.asset(
+                imagePath,
+                width: 70,
+                height: 70,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 16,
+                  color: Colors.black,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        title: const Text(
+          "Home Page",
+          style: TextStyle(color: Colors.black),
+        ),
+        centerTitle: true,
+        backgroundColor: Colors.white,
+        elevation: 0,
+      ),
+      body: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+          children: [
+            /// Row 1
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                accessibleButton(
+                  imagePath: "assets/images/File.jpg",
+                  label: "File",
+                  onTap: () {
+                    Navigator.pushNamed(context, '/upload_file');
+                  },
+                ),
+                accessibleButton(
+                  imagePath: "assets/images/Summary.jpg",
+                  label: "Summary",
+                  onTap: () {
+                    Navigator.pushNamed(context, '/upload_file');
+                  },
+                ),
+              ],
+            ),
+
+            /// Row 2
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                accessibleButton(
+                  imagePath: "assets/images/ask.png",
+                  label: "Ask Teacher",
+                  onTap: () {},
+                ),
+                accessibleButton(
+                  imagePath: "assets/images/Q&A.jpg",
+                  label: "Q and A",
+                  onTap: () {
+                    Navigator.pushNamed(context, '/upload_file');
+                  },
+                ),
+              ],
+            ),
+
+            /// Row 3 (Focus + Logout)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                accessibleButton(
+                  imagePath: "assets/images/Focus.jpg",
+                  label: "Focus",
+                  onTap: () {},
+                ),
+                accessibleButton(
+                  imagePath: "assets/images/Logout.jpg",
+                  label: "Log out",
+                  onTap: () {
+                    Navigator.pushReplacementNamed(context, '/welcome');
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+
+
+//without logout
+/*import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/components/applocal.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -147,6 +305,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 }
+ */
 
 /*import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
