@@ -100,7 +100,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   },
                 ),
                 accessibleButton(
-                  imagePath: "assets/images/Summary.jpg",
+                  imagePath: "assets/images/Summary.jpeg",
                   label: "Summary",
                   onTap: () {
                     Navigator.pushNamed(context, '/upload_file');
@@ -138,7 +138,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   onTap: () {},
                 ),
                 accessibleButton(
-                  imagePath: "assets/images/Logout.jpg",
+                  imagePath: "assets/images/logout.png",
                   label: "Log out",
                   onTap: () {
                     Navigator.pushReplacementNamed(context, '/welcome');

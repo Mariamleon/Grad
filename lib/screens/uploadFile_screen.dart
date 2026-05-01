@@ -2,8 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/components/applocal.dart';
-import 'package:viora/screens/originalFile_screen.dart';
-import 'package:viora/widgets/custom_scaffold.dart';
+import 'package:viora/screens/Chat_Screen.dart';
 
 class UploadfileScreen extends StatefulWidget {
   const UploadfileScreen({super.key});
@@ -46,15 +45,21 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
 
       if (result != null && result.files.isNotEmpty) {
         final selectedFile = result.files.first;
+        final documentName = selectedFile.name;
 
-        await tts.stop(); // 🔇 stop TTS before navigation
+        await tts.stop(); // stop TTS before navigation
 
         if (!mounted) return;
+
+        print('NAVIGATION -> intent: open_document document: $documentName');
 
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => OriginalFileScreen(file: selectedFile),
+            builder: (_) => ChatScreen(
+              intent: 'open_document',
+              documentName: documentName,
+            ),
           ),
         );
       }
@@ -386,6 +391,7 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
 
 
 /*
+
 without tts
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
@@ -513,3 +519,6 @@ class _UploadfileScreen extends State<UploadfileScreen>{
     );
   }
 }*/
+
+
+

@@ -31,7 +31,7 @@ class _SignUpUserState extends State<SignUpUser> {
   bool _isPasswordHidden = true;
   bool _isLoading = false;
 
-  static const String baseUrl = 'http://192.168.1.9:5000';
+  static const String baseUrl = 'http://10.246.107.6:5000';
 
   @override
   void dispose() {

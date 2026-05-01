@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:viora/screens/Chat_Screen.dart';
 import 'package:viora/screens/QandA_screen.dart';
 import 'package:viora/screens/homePage_screen.dart';
 import 'package:viora/screens/originalFile_screen.dart';
@@ -11,6 +12,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const MyApp());
 }
 
@@ -32,6 +34,25 @@ class MyApp extends StatelessWidget {
         '/summarized_file': (context) => const SummarizedFileScreen(),
         '/qa_file': (context) => const QandAScreen(),
         '/home_page' : (context) => const HomeScreen(),
+      },
+      onGenerateRoute: (settings) {
+        if (settings.name == '/chat') {
+          final args = settings.arguments as Map<String, dynamic>? ?? {};
+          final intent = args['intent']?.toString() ?? 'open_document';
+          final documentName = args['documentName']?.toString() ?? '';
+          final chatId = args['chatId']?.toString();
+          final authToken = args['authToken']?.toString();
+
+          return MaterialPageRoute(
+            builder: (_) => ChatScreen(
+              intent: intent,
+              documentName: documentName,
+              chatId: chatId,
+              authToken: authToken,
+            ),
+          );
+        }
+        return null;
       },
 
       localizationsDelegates: [
