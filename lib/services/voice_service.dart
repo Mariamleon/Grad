@@ -1,0 +1,199 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_tts/flutter_tts.dart';
+import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:viora/services/text_processing.dart';
+
+class VoiceService {
+  final stt.SpeechToText _speech = stt.SpeechToText();
+  final FlutterTts _tts = FlutterTts();
+
+  bool _isListening = false;
+  int _retryCount = 0;
+
+  static const double minConfidence = 0.20;
+  static const int maxRetries = 1;
+
+  bool get isListening => _isListening;
+
+  Future<void> speak(String text) async {
+    if (text.isEmpty) return;
+    print("TTS PLAY -> $text");
+    await _tts.speak(text);
+  }
+
+  Future<void> stopTts() async {
+    await _tts.stop();
+  }
+
+  Future<void> stopListening() async {
+    if (!_isListening) return;
+    await _speech.stop();
+    _isListening = false;
+  }
+
+  Future<void> dispose() async {
+    await stopListening();
+    await stopTts();
+  }
+
+  Future<void> listenToField({
+    required BuildContext context,
+    required TextEditingController controller,
+    required String fieldName,
+    required bool isPassword,
+    required bool isEmailField,
+    required ProcessedText Function({
+      required String rawText,
+      required bool isPassword,
+      required bool isEmailField,
+    }) processText,
+    VoidCallback? onFinal,
+  }) async {
+    if (_isListening) return;
+    _retryCount = 0;
+    await _startListening(
+      context: context,
+      controller: controller,
+      fieldName: fieldName,
+      isPassword: isPassword,
+      isEmailField: isEmailField,
+      processText: processText,
+      onFinal: onFinal,
+      announce: true,
+    );
+  }
+
+  Future<void> _startListening({
+    required BuildContext context,
+    required TextEditingController controller,
+    required String fieldName,
+    required bool isPassword,
+    required bool isEmailField,
+    required ProcessedText Function({
+      required String rawText,
+      required bool isPassword,
+      required bool isEmailField,
+    }) processText,
+    VoidCallback? onFinal,
+    required bool announce,
+  }) async {
+    print("SIGNUP MIC STARTED -> field: $fieldName");
+    final available = await _speech.initialize(
+      onStatus: (status) => print("STT STATUS -> $status"),
+      onError: (error) {
+        print("STT ERROR -> $error");
+        _isListening = false;
+      },
+    );
+    if (!available) {
+      print("STT ERROR -> not available");
+      await speak("Speech recognition not available");
+      return;
+    }
+
+    _isListening = true;
+    if (announce) {
+      await speak("$fieldName field. Speak now.");
+    }
+
+    _speech.listen(
+      localeId: Localizations.localeOf(context).toLanguageTag(),
+      listenOptions: stt.SpeechListenOptions(
+        listenMode: stt.ListenMode.dictation,
+        partialResults: true,
+      ),
+      onResult: (result) async {
+        final rawText = result.recognizedWords;
+        if (rawText.trim().isEmpty) {
+          if (result.finalResult) {
+            print("STT EMPTY RESULT");
+            await _retryListening(
+              context: context,
+              controller: controller,
+              fieldName: fieldName,
+              isPassword: isPassword,
+              isEmailField: isEmailField,
+              processText: processText,
+              onFinal: onFinal,
+            );
+          }
+          return;
+        }
+
+        if (!result.finalResult) {
+          print("SIGNUP STT RESULT -> $rawText");
+        }
+
+        print("RAW STT -> $rawText");
+        final processed = processText(
+          rawText: rawText,
+          isPassword: isPassword,
+          isEmailField: isEmailField,
+        );
+        print("MAPPED TEXT -> ${processed.mappedText}");
+
+        if (!result.finalResult || processed.finalText.isNotEmpty) {
+          controller.text = processed.finalText;
+        }
+
+        if (result.finalResult) {
+          print("SIGNUP STT RESULT -> ${processed.finalText}");
+          print("FINAL TEXT -> ${processed.finalText}");
+
+          final confidence = result.confidence;
+          if (confidence < minConfidence) {
+            print("STT ERROR -> low confidence ($confidence)");
+            await _retryListening(
+              context: context,
+              controller: controller,
+              fieldName: fieldName,
+              isPassword: isPassword,
+              isEmailField: isEmailField,
+              processText: processText,
+              onFinal: onFinal,
+            );
+            return;
+          }
+
+          _isListening = false;
+          await speak(processed.finalText);
+          onFinal?.call();
+        }
+      },
+    );
+  }
+
+  Future<void> _retryListening({
+    required BuildContext context,
+    required TextEditingController controller,
+    required String fieldName,
+    required bool isPassword,
+    required bool isEmailField,
+    required ProcessedText Function({
+      required String rawText,
+      required bool isPassword,
+      required bool isEmailField,
+    }) processText,
+    VoidCallback? onFinal,
+  }) async {
+    if (_retryCount >= maxRetries) {
+      _isListening = false;
+      return;
+    }
+    _retryCount++;
+    await _speech.stop();
+    _isListening = false;
+    await Future.delayed(const Duration(milliseconds: 300));
+    await _startListening(
+      context: context,
+      controller: controller,
+      fieldName: fieldName,
+      isPassword: isPassword,
+      isEmailField: isEmailField,
+      processText: processText,
+      onFinal: onFinal,
+      announce: false,
+    );
+  }
+}
+

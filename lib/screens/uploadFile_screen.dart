@@ -1,8 +1,10 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viora/components/applocal.dart';
 import 'package:viora/screens/Chat_Screen.dart';
+import 'package:viora/services/document_api_service.dart';
 
 class UploadfileScreen extends StatefulWidget {
   const UploadfileScreen({super.key});
@@ -13,6 +15,7 @@ class UploadfileScreen extends StatefulWidget {
 
 class _UploadfileScreenState extends State<UploadfileScreen> {
   final FlutterTts tts = FlutterTts();
+  final DocumentApiService _documentApiService = DocumentApiService();
   bool isLoading = false;
 
   @override
@@ -46,6 +49,25 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
       if (result != null && result.files.isNotEmpty) {
         final selectedFile = result.files.first;
         final documentName = selectedFile.name;
+        final filePath = selectedFile.path;
+
+        if (filePath == null || filePath.isEmpty) {
+          throw Exception('Selected file path is empty');
+        }
+
+        final prefs = await SharedPreferences.getInstance();
+        final token = prefs.getString('accessToken');
+
+        final documentId = await _documentApiService.uploadDocument(
+          filePath: filePath,
+          authToken: token,
+        );
+
+        if (documentId == null) {
+          throw Exception('Upload failed');
+        }
+
+        print('UPLOAD SUCCESS -> documentId: $documentId');
 
         await tts.stop(); // stop TTS before navigation
 
@@ -59,11 +81,14 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
             builder: (_) => ChatScreen(
               intent: 'open_document',
               documentName: documentName,
+              documentId: documentId,
+              authToken: token,
             ),
           ),
         );
       }
     } catch (e) {
+      print('UPLOAD ERROR -> $e');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: Colors.black,
@@ -519,6 +544,8 @@ class _UploadfileScreen extends State<UploadfileScreen>{
     );
   }
 }*/
+
+
 
 
 

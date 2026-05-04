@@ -77,6 +77,10 @@ class _ChatScreenState extends State<ChatScreen> {
     _authToken = widget.authToken;
 
     print('NAVIGATION -> intent: $_intent document: $_documentName');
+    if (widget.documentId != null && _documentName.isNotEmpty) {
+      _lastPickedDocumentName = _documentName;
+      _addMessage('user', 'Uploaded file: $_documentName');
+    }
     _loadAuthToken();
   }
 
@@ -362,6 +366,7 @@ class _ChatScreenState extends State<ChatScreen> {
       'intent': intent,
       'documentName': documentName,
       'chatId': _chatId,
+      if (widget.documentId != null) 'documentId': widget.documentId,
     };
 
     print('REQUEST BODY -> $requestBody');

@@ -29,6 +29,10 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
   bool _isListening = false;
   bool _autoNavigated = false;
 
+  static const double _minSttConfidence = 0.20;
+  static const int _maxSttRetries = 1;
+  int _sttRetryCount = 0;
+
   bool hideNewPassword = true;
   bool hideConfirmPassword = true;
 
@@ -60,28 +64,137 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
     super.dispose();
   }
 
-  Future<void> _listenToField(TextEditingController controller, String fieldName) async {
+  Future<void> _listenToField(
+    TextEditingController controller,
+    String fieldName, {
+    required bool isPasswordField,
+  }) async {
     if (_isListening) return;
+    _sttRetryCount = 0;
+    await _startListening(controller, fieldName, isPasswordField, announce: true);
+  }
 
-    bool available = await _speech.initialize();
+  String _resolveLocaleId() {
+    final locale = Localizations.localeOf(context);
+    return locale.toLanguageTag();
+  }
+
+  String _applyWordSymbolMapping(String text) {
+    final words = text.split(' ');
+    for (var i = 0; i < words.length; i++) {
+      final word = words[i];
+      if (word == 'at') {
+        words[i] = '@';
+      } else if (word == 'dot') {
+        words[i] = '.';
+      } else if (word == 'underscore') {
+        words[i] = '_';
+      } else if (word == 'dash' || word == 'hyphen') {
+        words[i] = '-';
+      } else if (word == 'plus') {
+        words[i] = '+';
+      } else if (word == 'space') {
+        words[i] = ' ';
+      }
+    }
+    return words.join(' ');
+  }
+
+  String _processSttText({
+    required String rawText,
+  }) {
+    print("RAW STT -> $rawText");
+    final mapped = _applyWordSymbolMapping(rawText);
+    print("MAPPED TEXT -> $mapped");
+    final finalText = mapped;
+    print("FINAL TEXT -> $finalText");
+    return finalText;
+  }
+
+  Future<void> _startListening(
+    TextEditingController controller,
+    String fieldName,
+    bool isPasswordField, {
+    required bool announce,
+  }) async {
+    print("Listening...");
+    bool available = await _speech.initialize(
+      onStatus: (status) => print("STT STATUS -> $status"),
+      onError: (error) {
+        print("STT ERROR -> $error");
+        if (mounted) {
+          setState(() => _isListening = false);
+        }
+      },
+    );
     if (!available) {
+      print("STT ERROR -> not available");
       await tts.speak("Speech recognition not available");
       return;
     }
 
     setState(() => _isListening = true);
-    await tts.speak("$fieldName field. Speak now.");
+    if (announce) {
+      await tts.speak("$fieldName field. Speak now.");
+    }
 
     _speech.listen(
       listenMode: stt.ListenMode.dictation,
-      onResult: (result) {
-        setState(() {
-          controller.text = result.recognizedWords;
-        });
-        tts.speak("$fieldName recorded");
-        _checkAutoNavigate();
+      localeId: _resolveLocaleId(),
+      partialResults: true,
+      onResult: (result) async {
+        final rawText = result.recognizedWords;
+        if (rawText.trim().isEmpty) {
+          if (result.finalResult) {
+            print("STT EMPTY RESULT");
+            await _retryListening(controller, fieldName, isPasswordField);
+          }
+          return;
+        }
+
+        if (!result.finalResult) {
+          print("PARTIAL STT -> $rawText");
+        }
+
+        final processed = _processSttText(rawText: rawText);
+        if (result.finalResult) {
+          print("FINAL STT -> $processed");
+        }
+
+        if (!result.finalResult || processed.isNotEmpty) {
+          setState(() {
+            controller.text = processed;
+          });
+        }
+
+        if (result.finalResult) {
+          final confidence = result.confidence;
+          if (confidence < _minSttConfidence) {
+            print("STT ERROR -> low confidence ($confidence)");
+            await _retryListening(controller, fieldName, isPasswordField);
+            return;
+          }
+          setState(() => _isListening = false);
+          _checkAutoNavigate();
+        }
       },
     );
+  }
+
+  Future<void> _retryListening(
+    TextEditingController controller,
+    String fieldName,
+    bool isPasswordField,
+  ) async {
+    if (_sttRetryCount >= _maxSttRetries) {
+      setState(() => _isListening = false);
+      return;
+    }
+    _sttRetryCount++;
+    await _speech.stop();
+    setState(() => _isListening = false);
+    await Future.delayed(const Duration(milliseconds: 300));
+    await _startListening(controller, fieldName, isPasswordField, announce: false);
   }
 
   Future<void> _stopListening() async {
@@ -157,7 +270,7 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
         style: const TextStyle(color: Colors.black),
         onTap: () async {
           FocusScope.of(context).requestFocus(focusNode);
-          await _listenToField(controller, label);
+          await _listenToField(controller, label, isPasswordField: true);
         },
         validator: (value) =>
         value == null || value.isEmpty ? '${getLang(context, "please_enter")} $label' : null,
