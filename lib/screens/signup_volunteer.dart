@@ -33,7 +33,7 @@ class _SignUpVolunteerState extends State<SignUpVolunteer> {
   bool _autoNavigated = false;
 
   // ✅ Backend URL
-  static const String baseUrl = 'http://10.246.107.6:5000';
+  static const String baseUrl = 'http://172.20.10.2:5000';
 
   @override
   void dispose() {

@@ -5,7 +5,7 @@ import 'package:dio/dio.dart';
 class DocumentApiService {
   final Dio _dio;
 
-  static const String _baseUrl = 'http://10.0.0.22:5000';
+  static const String _baseUrl = 'http://172.20.10.2:5000';
   static const String _uploadPath = '/api/Document/upload';
 
   DocumentApiService({Dio? dio}) : _dio = dio ?? Dio();

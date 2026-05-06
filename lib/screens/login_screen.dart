@@ -44,7 +44,7 @@ class _LoginScreenState extends State<LoginScreen> {
   DateTime lastTapTime = DateTime.now();
 
   // ✅ Backend URL
-  static const String baseUrl = 'http://10.0.0.24:5000';
+  static const String baseUrl = 'http://172.20.10.2:5000';
 
   @override
   void initState() {
@@ -130,11 +130,11 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _listenToField(
-    TextEditingController controller,
-    String fieldName,
-    bool isPassword, {
-    bool isEmailField = false,
-  }) async {
+      TextEditingController controller,
+      String fieldName,
+      bool isPassword, {
+        bool isEmailField = false,
+      }) async {
     if (_isListening) return;
     _sttRetryCount = 0;
     await _startListening(controller, fieldName, isPassword, isEmailField, announce: true);
@@ -232,12 +232,12 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _startListening(
-    TextEditingController controller,
-    String fieldName,
-    bool isPassword,
-    bool isEmailField, {
-    required bool announce,
-  }) async {
+      TextEditingController controller,
+      String fieldName,
+      bool isPassword,
+      bool isEmailField, {
+        required bool announce,
+      }) async {
     print("Listening...");
     debugPrint('MIC STARTED for $fieldName');
     bool available = await _speech.initialize(
@@ -311,11 +311,11 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _retryListening(
-    TextEditingController controller,
-    String fieldName,
-    bool isPassword,
-    bool isEmailField,
-  ) async {
+      TextEditingController controller,
+      String fieldName,
+      bool isPassword,
+      bool isEmailField,
+      ) async {
     if (_sttRetryCount >= _maxSttRetries) {
       setState(() => _isListening = false);
       return;
@@ -337,7 +337,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void _onPasswordChanged(String value) {
     debugPrint('USER TYPING PASSWORD...');
     _passwordDebounce?.cancel();
-    _passwordDebounce = Timer(const Duration(milliseconds: 1200), () {
+    _passwordDebounce = Timer(const Duration(milliseconds: 6000), () {
       debugPrint('DEBOUNCE COMPLETE -> Attempt login');
       _triggerLogin();
     });
@@ -1123,6 +1123,5 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 */
-
 
 

@@ -39,7 +39,7 @@ class _SignUpUserState extends State<SignUpUser> {
   final Map<TextEditingController, String> _lastValidationMessage = {};
   bool _longPressActive = false;
 
-  static const String baseUrl = 'http://10.0.0.25:5000';
+  static const String baseUrl = 'http://172.20.10.2:5000';
 
   @override
   void initState() {
@@ -74,19 +74,19 @@ class _SignUpUserState extends State<SignUpUser> {
 
     setState(() => _isLoading = true);
 
-    final url = Uri.parse('$baseUrl/api/Account/signup');
+    final url = Uri.parse('$baseUrl/api/Account/register');
 
     try {
       final response = await http.post(
         url,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
-          "name": nameController.text.trim(),
+          "displayName": nameController.text.trim(),
           "email": usernameController.text.trim(),
           "password": passwordController.text.trim(),
           "motherName": motherNameController.text.trim(),
-          "birthCity": birthCityController.text.trim(),
-          "isHelper": 0, // Regular user
+          "cityOfBirth": birthCityController.text.trim(),
+          "isHelper": true, // Regular user
         }),
       );
 
@@ -106,17 +106,22 @@ class _SignUpUserState extends State<SignUpUser> {
               (_) => false,
         );
       } else {
+        debugPrint('SIGNUP FAILED -> status: ${response.statusCode}');
+        debugPrint('SIGNUP FAILED -> body: ${response.body}');
         String message = 'Signup failed';
         try {
           final data = jsonDecode(response.body);
           if (data['message'] != null) message = data['message'];
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('SIGNUP FAILED -> response parse error: $e');
+        }
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(message)),
         );
       }
     } catch (e) {
       setState(() => _isLoading = false);
+      debugPrint('SIGNUP FAILED -> request error: $e');
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Connection error: $e')),
       );
@@ -344,3 +349,4 @@ class _SignUpUserState extends State<SignUpUser> {
     );
   }
 }
+

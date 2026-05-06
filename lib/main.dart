@@ -28,7 +28,7 @@ class MyApp extends StatelessWidget {
       theme: lightMode,
       initialRoute: '/',
       routes: {
-        '/': (context) => const HomeScreen(),
+        '/': (context) => const WelcomeScreen(),
         '/upload_file': (context) => const UploadfileScreen(),
         '/original_file': (context) => const OriginalFileScreen(),
         '/summarized_file': (context) => const SummarizedFileScreen(),

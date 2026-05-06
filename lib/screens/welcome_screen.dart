@@ -20,6 +20,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   Timer? reminderTimer;
   bool hasSpokenWelcome = false;
+  bool _reminderEnabled = true;
 
   @override
   void initState() {
@@ -46,16 +47,19 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       "Welcome to Viora!. Tap once to sign up. Double tap to log in.",
     );
 
+    if (!_reminderEnabled) return;
+
     // Start reminder AFTER welcome finishes
     _startReminder();
   }
 
   // Reminder every 15 seconds
   void _startReminder() {
+    if (!_reminderEnabled) return;
     reminderTimer = Timer.periodic(
       const Duration(seconds: 15),
           (timer) async {
-        if (!mounted) return;
+        if (!mounted || !_reminderEnabled) return;
         await flutterTts.speak(
           "Reminder. Tap once to sign up. Double tap to log in.",
         );
@@ -64,6 +68,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   }
 
   void _stopReminder() {
+    _reminderEnabled = false;
     reminderTimer?.cancel();
     reminderTimer = null;
   }
@@ -659,3 +664,4 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
   }
 }
 */
+

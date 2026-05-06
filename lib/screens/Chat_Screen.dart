@@ -11,6 +11,7 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:viora/services/chat_api_service.dart';
 
 class ChatScreen extends StatefulWidget {
   final String intent;
@@ -37,36 +38,38 @@ class _ChatScreenState extends State<ChatScreen> {
     {
       'sender': 'assistant',
       'text':
-      'Hello! How can I help you with your studies today? I can read your textbooks or explain complex topics in a simple way.'
+          'Hello! How can I help you with your studies today? I can read your textbooks or explain complex topics in a simple way.'
     },
   ];
 
-  final List<String> chatHistory = [
-    'Math lesson help',
-    'Biology chapter 3',
-    'English reading practice',
-  ];
+  final List<ChatSummary> _chatHistory = [];
 
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final AudioPlayer _audioPlayer = AudioPlayer();
   final Dio _dio = Dio();
   final AudioRecorder _recorder = AudioRecorder();
+  final ChatApiService _chatApiService = ChatApiService();
 
   bool _isListening = false;
   bool _isLoading = false;
+  bool _isRecordingPaused = false;
+  bool _isAudioPaused = false;
+  bool _isChatHistoryLoading = false;
+  bool _hasLoadedChatHistory = false;
+  String? _currentAudioPath;
   String? _chatId;
   String? _authToken;
   String _documentName = '';
   String _intent = '';
   String? _lastPickedDocumentName;
 
-  static const String _apiBaseUrl = 'http://10.246.107.6:5000';
+  static const String _apiBaseUrl = 'http://172.20.10.2:5000';
   static const String _transcribeEndpointPath = '/api/Speech/transcribe';
-  static const String _textIntentEndpointPath = '';
+  static const String _ttsEndpointPath = '/api/Speech/tts';
 
   String get _transcribeUrl => '$_apiBaseUrl$_transcribeEndpointPath';
-  String get _textIntentUrl => '$_apiBaseUrl$_textIntentEndpointPath';
+  String get _ttsUrl => '$_apiBaseUrl$_ttsEndpointPath';
 
   @override
   void initState() {
@@ -76,21 +79,57 @@ class _ChatScreenState extends State<ChatScreen> {
     _chatId = widget.chatId;
     _authToken = widget.authToken;
 
-    print('NAVIGATION -> intent: $_intent document: $_documentName');
+    debugPrint('NAVIGATION -> intent: $_intent document: $_documentName');
     if (widget.documentId != null && _documentName.isNotEmpty) {
       _lastPickedDocumentName = _documentName;
       _addMessage('user', 'Uploaded file: $_documentName');
     }
     _loadAuthToken();
+    if ((_authToken ?? '').isNotEmpty) {
+      _fetchChatHistory();
+    }
   }
 
   Future<void> _loadAuthToken() async {
-    if ((_authToken ?? '').isNotEmpty) return;
+    if ((_authToken ?? '').isNotEmpty) {
+      _fetchChatHistory();
+      return;
+    }
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString('accessToken');
     if ((token ?? '').isNotEmpty) {
       setState(() => _authToken = token);
+      await _fetchChatHistory();
     }
+  }
+
+  Future<void> _fetchChatHistory({bool force = false}) async {
+    if (!force && (_hasLoadedChatHistory || _isChatHistoryLoading)) return;
+    final token = _authToken ?? widget.authToken;
+    if ((token ?? '').isEmpty) {
+      debugPrint('CHAT HISTORY -> missing auth token');
+      return;
+    }
+
+    _isChatHistoryLoading = true;
+    try {
+      final chats = await _chatApiService.fetchAllChats(authToken: token!);
+      if (!mounted) return;
+      setState(() {
+        _chatHistory
+          ..clear()
+          ..addAll(chats);
+      });
+    } catch (e, stackTrace) {
+      debugPrint('CHAT HISTORY ERROR -> $e $stackTrace');
+    } finally {
+      _isChatHistoryLoading = false;
+      _hasLoadedChatHistory = true;
+    }
+  }
+
+  Future<void> _refreshChatHistory() async {
+    await _fetchChatHistory(force: true);
   }
 
   @override
@@ -102,11 +141,50 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _addMessage(String sender, String text) {
+  Future<void> _openDocument() async {
+    if (_lastPickedDocumentName == null) {
+      _addMessage('assistant', 'No document selected.');
+      return;
+    }
+
+    debugPrint("OPENING FILE -> $_lastPickedDocumentName");
+
+    _addMessage(
+      'assistant',
+      'Opening $_lastPickedDocumentName...',
+    );
+
+    // TODO: add real file viewer or navigation here
+  }
+
+  Future<void> _handleIntent(String? intent, Map<String, dynamic> data) async {
+    if (intent == null) return;
+
+    debugPrint("INTENT RECEIVED -> $intent");
+
+    switch (intent) {
+      case 'open_document':
+        await _openDocument();
+        break;
+    }
+  }
+
+  int _addMessage(String sender, String text, {bool triggerTts = true}) {
+    final index = messages.length;
     setState(() {
       messages.add({'sender': sender, 'text': text});
     });
     _scrollToBottom();
+
+    if (sender == 'assistant' && triggerTts) {
+      _sendTtsRequestForMessage(messageText: text, messageIndex: index);
+    }
+
+    if (sender == 'assistant') {
+      _refreshChatHistory();
+    }
+
+    return index;
   }
 
   void _scrollToBottom() {
@@ -121,35 +199,103 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  Future<void> _toggleListening() async {
-    if (_isListening) {
-      final audioPath = await _recorder.stop();
-      setState(() => _isListening = false);
+  Future<String> _saveAudioBytes(Uint8List bytes) async {
+    final tempDir = await getTemporaryDirectory();
+    final file = File(
+      '${tempDir.path}/viora_tts_${DateTime.now().millisecondsSinceEpoch}.mp3',
+    );
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
 
-      if (audioPath == null || audioPath.isEmpty) return;
-      final audioFile = File(audioPath);
-      if (!await audioFile.exists()) {
-        print('ERROR -> Audio file not found: $audioPath');
-        _addMessage('assistant', 'No audio captured. Please try again.');
-        return;
-      }
-      final audioSize = await audioFile.length();
-      if (audioSize == 0) {
-        print('ERROR -> Audio file is empty');
-        _addMessage('assistant', 'No audio captured. Please try again.');
-        return;
-      }
-
-      _addMessage('user', 'Voice message sent');
-      await _sendTranscribeRequest(audioPath: audioPath);
+  Future<void> _playAudio(String path, {bool restart = false}) async {
+    if (restart || _currentAudioPath != path) {
+      await _audioPlayer.stop();
+      await _audioPlayer.play(DeviceFileSource(path));
+      _currentAudioPath = path;
+      _isAudioPaused = false;
+      debugPrint('PLAY AUDIO');
       return;
     }
 
+    if (_isAudioPaused) {
+      await _audioPlayer.resume();
+      _isAudioPaused = false;
+      debugPrint('PLAY AUDIO');
+    } else {
+      await _audioPlayer.pause();
+      _isAudioPaused = true;
+      debugPrint('PAUSE AUDIO');
+    }
+  }
+
+  Future<void> _restartAudio(String path) async {
+    await _audioPlayer.stop();
+    await _audioPlayer.play(DeviceFileSource(path));
+    _currentAudioPath = path;
+    _isAudioPaused = false;
+    debugPrint('RESTART AUDIO');
+  }
+
+  Future<void> _sendTtsRequestForMessage({
+    required String messageText,
+    required int messageIndex,
+  }) async {
+    debugPrint('ASSISTANT TEXT -> $messageText');
+    debugPrint('TTS REQUEST -> sending');
+
+    final token = _authToken ?? widget.authToken;
+    if ((token ?? '').isEmpty) {
+      debugPrint('WARNING -> Missing auth token for TTS');
+      return;
+    }
+
+    try {
+      final response = await _dio.post(
+        _ttsUrl,
+        data: jsonEncode(messageText),
+        options: Options(
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'audio/mpeg',
+            'Authorization': 'Bearer $token',
+          },
+          responseType: ResponseType.bytes,
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+
+      debugPrint('TTS STATUS -> ${response.statusCode}');
+
+      final rawBytes = response.data is List<int>
+          ? Uint8List.fromList(response.data as List<int>)
+          : Uint8List(0);
+      if (response.statusCode != 200 || rawBytes.isEmpty) {
+        debugPrint('ERROR -> TTS failed');
+        return;
+      }
+
+      final audioPath = await _saveAudioBytes(rawBytes);
+      debugPrint('AUDIO RECEIVED -> saved');
+
+      if (messageIndex < messages.length) {
+        setState(() {
+          messages[messageIndex]['audioPath'] = audioPath;
+        });
+      }
+
+      await _playAudio(audioPath, restart: true);
+    } catch (e, stackTrace) {
+      debugPrint('ERROR -> $e $stackTrace');
+    }
+  }
+
+  Future<void> _startRecording() async {
     final permissionStatus = await Permission.microphone.status;
     if (!permissionStatus.isGranted) {
       final result = await Permission.microphone.request();
       if (!result.isGranted) {
-        print('ERROR -> Microphone permission not granted');
+        debugPrint('ERROR -> Microphone permission not granted');
         _addMessage('assistant', 'Microphone permission is required.');
         return;
       }
@@ -157,7 +303,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final hasPermission = await _recorder.hasPermission();
     if (!hasPermission) {
-      print('ERROR -> Recorder permission check failed');
+      debugPrint('ERROR -> Recorder permission check failed');
       _addMessage('assistant', 'Microphone permission is required.');
       return;
     }
@@ -175,7 +321,64 @@ class _ChatScreenState extends State<ChatScreen> {
       path: audioPath,
     );
 
-    setState(() => _isListening = true);
+    debugPrint('RECORD START');
+    setState(() {
+      _isListening = true;
+      _isRecordingPaused = false;
+    });
+  }
+
+  Future<void> _pauseRecording() async {
+    await _recorder.pause();
+    debugPrint('RECORD PAUSE');
+    setState(() => _isRecordingPaused = true);
+  }
+
+  Future<void> _stopRecordingAndSend() async {
+    final audioPath = await _recorder.stop();
+    setState(() {
+      _isListening = false;
+      _isRecordingPaused = false;
+    });
+
+    if (audioPath == null || audioPath.isEmpty) return;
+    final audioFile = File(audioPath);
+    if (!await audioFile.exists()) {
+      debugPrint('ERROR -> Audio file not found: $audioPath');
+      _addMessage('assistant', 'No audio captured. Please try again.');
+      return;
+    }
+    final audioSize = await audioFile.length();
+    if (audioSize == 0) {
+      debugPrint('ERROR -> Audio file is empty');
+      _addMessage('assistant', 'No audio captured. Please try again.');
+      return;
+    }
+
+    _addMessage('user', 'Voice message sent');
+    debugPrint("STEP 1 → AUDIO RECORDED");
+    await _sendTranscribeRequest(audioPath: audioPath);
+  }
+
+  Future<void> _restartRecording() async {
+    if (_isListening) {
+      await _recorder.stop();
+    }
+    debugPrint('RECORD RESTART');
+    await _startRecording();
+  }
+
+  Future<void> _toggleListening() async {
+    if (_isListening) {
+      if (_isRecordingPaused) {
+        await _stopRecordingAndSend();
+      } else {
+        await _pauseRecording();
+      }
+      return;
+    }
+
+    await _startRecording();
   }
 
   Future<void> _pickDocument() async {
@@ -190,7 +393,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final selectedFile = result.files.first;
       _documentName = selectedFile.name;
       _lastPickedDocumentName = selectedFile.name;
-      print('DOCUMENT PICKED -> $_documentName');
+      debugPrint('DOCUMENT PICKED -> $_documentName');
       _addMessage('assistant', 'Selected document: $_documentName');
 
       await _handleSend(
@@ -198,7 +401,7 @@ class _ChatScreenState extends State<ChatScreen> {
         overrideIntent: 'open_document',
       );
     } catch (e, stackTrace) {
-      print('ERROR -> $e $stackTrace');
+      debugPrint('ERROR -> $e $stackTrace');
     }
   }
 
@@ -221,9 +424,11 @@ class _ChatScreenState extends State<ChatScreen> {
     _addMessage('user', messageText);
 
     final resolvedDocument = _resolveDocumentName(messageText);
-    print('TEXT INPUT -> intent: ${overrideIntent ?? _intent} document: $resolvedDocument');
+    debugPrint(
+        'TEXT INPUT -> intent: ${overrideIntent ?? _intent} document: $resolvedDocument');
 
-    _addMessage('assistant', 'Text received. Press the mic to send your request.');
+    _addMessage(
+        'assistant', 'Text received. Press the mic to send your request.');
   }
 
   int? _tryParseInt(String? value) {
@@ -231,12 +436,35 @@ class _ChatScreenState extends State<ChatScreen> {
     return int.tryParse(value);
   }
 
+  MediaType _audioContentType(String path) {
+    final extension = path.split('.').last.toLowerCase();
+    switch (extension) {
+      case 'm4a':
+        return MediaType('audio', 'mp4');
+      case 'mp3':
+        return MediaType('audio', 'mpeg');
+      case 'aac':
+        return MediaType('audio', 'aac');
+      case 'wav':
+      default:
+        return MediaType('audio', 'wav');
+    }
+  }
+
+  String _responseBytesToText(dynamic data) {
+    if (data is List<int>) {
+      return utf8.decode(data, allowMalformed: true);
+    }
+    if (data is String) return data;
+    return data?.toString() ?? '';
+  }
+
   Future<void> _sendTranscribeRequest({required String audioPath}) async {
-    print('REQUEST BODY -> multipart (AudioFile, ChatId, DocumentId)');
+    debugPrint("STEP 2 → TRANSCRIBE START");
 
     final token = _authToken ?? widget.authToken;
     if ((token ?? '').isEmpty) {
-      print('ERROR -> Missing auth token');
+      debugPrint('ERROR -> Missing auth token');
       _addMessage('assistant', 'Please log in to continue.');
       return;
     }
@@ -246,13 +474,13 @@ class _ChatScreenState extends State<ChatScreen> {
     try {
       final audioFile = File(audioPath);
       if (!await audioFile.exists()) {
-        print('ERROR -> Audio file not found before upload');
+        debugPrint('ERROR -> Audio file not found before upload');
         _addMessage('assistant', 'No audio captured. Please try again.');
         return;
       }
       final audioSize = await audioFile.length();
       if (audioSize == 0) {
-        print('ERROR -> Audio file is empty before upload');
+        debugPrint('ERROR -> Audio file is empty before upload');
         _addMessage('assistant', 'No audio captured. Please try again.');
         return;
       }
@@ -260,12 +488,15 @@ class _ChatScreenState extends State<ChatScreen> {
       final fileName = audioPath.split(Platform.pathSeparator).last;
       final chatIdInt = _tryParseInt(_chatId);
       final formData = FormData.fromMap({
+        'Intent': _intent,
+        if (_documentName.isNotEmpty) 'DocumentName': _documentName,
         if (chatIdInt != null) 'ChatId': chatIdInt.toString(),
-        if (widget.documentId != null) 'DocumentId': widget.documentId.toString(),
+        if (widget.documentId != null)
+          'DocumentId': widget.documentId.toString(),
         'AudioFile': await MultipartFile.fromFile(
           audioPath,
           filename: fileName,
-          contentType: MediaType('audio', 'wav'),
+          contentType: _audioContentType(audioPath),
         ),
       });
 
@@ -274,17 +505,34 @@ class _ChatScreenState extends State<ChatScreen> {
       };
       headers['Authorization'] = 'Bearer $token';
 
+      debugPrint('SENDING REQUEST TO: $_transcribeUrl');
+      debugPrint('FIELDS: ${formData.fields}');
+      debugPrint('AUDIO FILE -> $fileName ($audioSize bytes)');
+
       final response = await _dio.post(
         _transcribeUrl,
         data: formData,
         options: Options(
           headers: headers,
           responseType: ResponseType.bytes,
-          validateStatus: (status) => status != null && status < 500,
+          validateStatus: (status) => status != null && status < 600,
         ),
       );
 
-      print('STATUS -> ${response.statusCode}');
+      debugPrint('STATUS -> ${response.statusCode}');
+
+      if (response.statusCode! >= 500) {
+        debugPrint("STOP → API error");
+        _addMessage('assistant', 'Server error. Please try again later.',
+            triggerTts: false);
+        return;
+      }
+
+      if (response.statusCode != 200) {
+        debugPrint("STOP → Transcribe failed");
+        _addMessage('assistant', 'Transcription failed.', triggerTts: false);
+        return;
+      }
 
       final contentType = response.headers.value('content-type') ?? '';
       final rawBytes = response.data is List<int>
@@ -292,142 +540,66 @@ class _ChatScreenState extends State<ChatScreen> {
           : Uint8List(0);
 
       if (rawBytes.isEmpty) {
-        print('RESPONSE EMPTY -> no data returned');
+        debugPrint("STOP → Invalid response from backend");
         _addMessage('assistant', 'No response received. Please try again.');
-        return;
-      }
-
-      if (response.statusCode == 400) {
-        final responseText = utf8.decode(rawBytes);
-        debugPrint('400 BAD REQUEST -> $responseText');
-        try {
-          final errorJson = jsonDecode(responseText) as Map<String, dynamic>;
-          debugPrint('RESPONSE JSON -> $errorJson');
-          _addMessage('assistant', errorJson['message']?.toString() ?? errorJson['error']?.toString() ?? 'Bad request.');
-        } catch (e) {
-          debugPrint('JSON PARSE ERROR -> $e');
-          _addMessage('assistant', 'Bad request: $responseText');
-        }
         return;
       }
 
       if (contentType.contains('application/json')) {
         final jsonText = utf8.decode(rawBytes);
+
         if (jsonText.trim().isEmpty) {
-          print('RESPONSE EMPTY -> JSON body is empty');
-          _addMessage('assistant', 'No response received. Please try again.');
+          debugPrint('RESPONSE EMPTY');
+          _addMessage('assistant', 'No response received.');
           return;
         }
+
         final jsonData = jsonDecode(jsonText) as Map<String, dynamic>;
-        print('RESPONSE JSON -> $jsonData');
-        _intent = jsonData['intent']?.toString() ?? _intent;
-        _documentName = jsonData['documentName']?.toString() ?? _documentName;
-        if (jsonData['chatId'] != null) {
-          _chatId = jsonData['chatId'].toString();
-        }
+        debugPrint('RESPONSE JSON → $jsonData');
 
-        final responseText =
-            jsonData['message']?.toString() ?? jsonData['sttText']?.toString();
-        _addMessage('assistant', responseText ?? 'Request completed.');
-        return;
-      }
-
-      if (contentType.contains('audio/')) {
-        print('AUDIO RECEIVED -> saving and playing');
-        await _handleAudioResponse(rawBytes);
-        _addMessage('assistant', 'Audio response received');
-        return;
-      }
-
-      _addMessage('assistant', 'Unexpected response type: $contentType');
-    } catch (e, stackTrace) {
-      print('ERROR -> $e $stackTrace');
-      _addMessage('assistant', 'Something went wrong.');
-    } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
-    }
-  }
-
-  Future<void> _sendTextIntentRequest({
-    required String sttText,
-    required String intent,
-    required String documentName,
-  }) async {
-    if (_textIntentEndpointPath.isEmpty) {
-      print('ERROR -> Text endpoint is not configured');
-      _addMessage('assistant', 'Text input is not configured on the server yet.');
-      return;
-    }
-
-    final requestBody = {
-      'sttText': sttText,
-      'intent': intent,
-      'documentName': documentName,
-      'chatId': _chatId,
-      if (widget.documentId != null) 'documentId': widget.documentId,
-    };
-
-    print('REQUEST BODY -> $requestBody');
-
-    setState(() => _isLoading = true);
-
-    try {
-      final headers = <String, dynamic>{
-        'Content-Type': 'application/json',
-      };
-      if ((widget.authToken ?? '').isNotEmpty) {
-        headers['Authorization'] = 'Bearer ${widget.authToken}';
-      }
-
-      final response = await _dio.post(
-        _textIntentUrl,
-        data: jsonEncode(requestBody),
-        options: Options(
-          headers: headers,
-          responseType: ResponseType.bytes,
-          validateStatus: (status) => status != null && status < 500,
-        ),
-      );
-
-      print('STATUS -> ${response.statusCode}');
-
-      final contentType = response.headers.value('content-type') ?? '';
-      final rawBytes = response.data is List<int>
-          ? Uint8List.fromList(response.data as List<int>)
-          : Uint8List(0);
-
-      if (response.statusCode == 400) {
-        final errorJson = jsonDecode(utf8.decode(rawBytes)) as Map<String, dynamic>;
-        print('RESPONSE JSON -> $errorJson');
-        _addMessage('assistant', errorJson['error']?.toString() ?? 'Error');
-        return;
-      }
-
-      if (contentType.contains('application/json')) {
-        final jsonData = jsonDecode(utf8.decode(rawBytes)) as Map<String, dynamic>;
-        print('RESPONSE JSON -> $jsonData');
-        if (jsonData['chatId'] != null) {
-          _chatId = jsonData['chatId'].toString();
-        }
         final responseText =
             jsonData['message']?.toString() ?? jsonData['text']?.toString();
-        _addMessage('assistant', responseText ?? 'Document opened.');
+
+        final audioUrl = jsonData['audioUrl']?.toString();
+
+        // STEP 3 → INTENT (JUST LOGGING, NOT USED FOR ROUTING)
+        debugPrint("STEP 3 → INTENT DETECTED → ${jsonData['intent']}");
+
+        if (audioUrl != null && audioUrl.isNotEmpty) {
+          final audioResponse = await Dio().get<List<int>>(
+            audioUrl,
+            options: Options(responseType: ResponseType.bytes),
+          );
+
+          await _handleAudioResponse(Uint8List.fromList(audioResponse.data!));
+          _addMessage('assistant', 'Audio response received',
+              triggerTts: false);
+          return;
+        }
+
+        final text = responseText ?? 'Done';
+        final intent = jsonData['intent']?.toString();
+
+        _addMessage('assistant', text);
+
+// handle intent properly
+        await _handleIntent(intent, jsonData);
+        debugPrint("STEP 5 → RESPONSE RECEIVED");
+        debugPrint("STEP 6 → TTS START");
         return;
       }
 
       if (contentType.contains('audio/')) {
-        print('AUDIO RECEIVED -> saving and playing');
+        debugPrint("STEP 5 → RESPONSE RECEIVED");
         await _handleAudioResponse(rawBytes);
-        _addMessage('assistant', 'Audio response received');
+        _addMessage('assistant', 'Audio response received', triggerTts: false);
         return;
       }
 
       _addMessage('assistant', 'Unexpected response type: $contentType');
     } catch (e, stackTrace) {
-      print('ERROR -> $e $stackTrace');
-      _addMessage('assistant', 'Something went wrong.');
+      debugPrint('ERROR -> $e $stackTrace');
+      _addMessage('assistant', 'Something went wrong.', triggerTts: false);
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -444,6 +616,8 @@ class _ChatScreenState extends State<ChatScreen> {
     await file.writeAsBytes(bytes, flush: true);
     await _audioPlayer.stop();
     await _audioPlayer.play(DeviceFileSource(file.path));
+    _currentAudioPath = file.path;
+    _isAudioPaused = false;
   }
 
   @override
@@ -465,11 +639,12 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
               ),
-              ...chatHistory.map(
-                    (chat) => ListTile(
+              ..._chatHistory.map(
+                (chat) => ListTile(
                   leading: const Icon(Icons.chat_bubble_outline),
-                  title: Text(chat),
+                  title: Text(chat.title.isNotEmpty ? chat.title : 'Chat ${chat.id}'),
                   onTap: () {
+                    setState(() => _chatId = chat.id);
                     Navigator.pop(context);
                   },
                 ),
@@ -482,6 +657,15 @@ class _ChatScreenState extends State<ChatScreen> {
         elevation: 1,
         backgroundColor: Colors.white,
         foregroundColor: Colors.black,
+        leading: Builder(
+          builder: (context) => IconButton(
+            icon: const Icon(Icons.menu),
+            onPressed: () {
+              _refreshChatHistory();
+              Scaffold.of(context).openDrawer();
+            },
+          ),
+        ),
         title: const Text(
           'CHAT',
           style: TextStyle(fontWeight: FontWeight.bold),
@@ -498,6 +682,7 @@ class _ChatScreenState extends State<ChatScreen> {
               itemBuilder: (context, index) {
                 final message = messages[index];
                 final isAssistant = message['sender'] == 'assistant';
+                final audioPath = message['audioPath'];
 
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -512,24 +697,50 @@ class _ChatScreenState extends State<ChatScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-                    Container(
-                      constraints: BoxConstraints(
-                        maxWidth: MediaQuery.of(context).size.width * 0.75,
-                      ),
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey.shade300),
-                        borderRadius: BorderRadius.circular(8),
-                        color: Colors.white,
-                      ),
-                      child: Text(
-                        message['text'] ?? '',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          height: 1.35,
+                    GestureDetector(
+                      onTap: () {
+                        if (isAssistant &&
+                            audioPath != null &&
+                            audioPath.isNotEmpty) {
+                          _playAudio(audioPath);
+                        }
+                      },
+                      onDoubleTap: () {
+                        if (isAssistant &&
+                            audioPath != null &&
+                            audioPath.isNotEmpty) {
+                          _restartAudio(audioPath);
+                        }
+                      },
+                      child: Container(
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.of(context).size.width * 0.75,
                         ),
-                      ),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.grey.shade300),
+                          borderRadius: BorderRadius.circular(8),
+                          color: Colors.white,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              message['text'] ?? '',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                                height: 1.35,
+                              ),
+                            ),
+
+                            if (message['audioPath'] != null)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 8),
+                                child: Icon(Icons.play_circle_fill),
+                              ),
+                          ],
+                        ),                      ),
                     ),
                     const SizedBox(height: 24),
                   ],
@@ -540,8 +751,7 @@ class _ChatScreenState extends State<ChatScreen> {
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
+              padding: const EdgeInsets.all(12),                child: Column(
                 children: [
                   Row(
                     children: [
@@ -574,33 +784,47 @@ class _ChatScreenState extends State<ChatScreen> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  InkWell(
-                    onTap: _toggleListening,
-                    borderRadius: BorderRadius.circular(14),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 20,
-                        horizontal: 18,
-                      ),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.black54, width: 1.5),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(_isListening ? Icons.mic : Icons.mic_none, size: 30),
-                          const SizedBox(width: 12),
-                          Text(
-                            _isListening ? 'LISTENING...' : 'PRESS TO SPEAK',
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              letterSpacing: 0.8,
+                  GestureDetector(
+                    onLongPressStart: (_) {
+                      if (!_isListening) {
+                        _startRecording();
+                      }
+                    },
+                    onLongPressEnd: (_) {
+                      if (_isListening) {
+                        _stopRecordingAndSend();
+                      }
+                    },
+                    child: InkWell(
+                      onTap: _toggleListening,
+                      onDoubleTap: _restartRecording,
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          vertical: 20,
+                          horizontal: 18,
+                        ),
+                        decoration: BoxDecoration(
+                          border: Border.all(color: Colors.black54, width: 1.5),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(_isListening ? Icons.mic : Icons.mic_none,
+                                size: 30),
+                            const SizedBox(width: 12),
+                            Text(
+                              _isListening ? 'LISTENING...' : 'PRESS TO SPEAK',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0.8,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
