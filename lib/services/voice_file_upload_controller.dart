@@ -7,6 +7,7 @@ import 'package:viora/models/file_search_result.dart';
 import 'package:viora/services/document_api_service.dart';
 import 'package:viora/services/file_index_repository.dart';
 import 'package:viora/services/semantic_file_search_service.dart';
+import 'package:viora/services/sound_effect_service.dart';
 import 'package:viora/services/tts_feedback_service.dart';
 import 'package:viora/services/voice_service.dart';
 
@@ -104,6 +105,7 @@ class VoiceFileUploadController {
   final FileIndexRepository _repository;
   final FlutterTts _tts = FlutterTts();
   late final TtsFeedbackService _feedback;
+  final SoundEffectService _sfx = SoundEffectService.instance;
 
   // Callback
   final OnFileSelected onFileSelected;
@@ -417,6 +419,9 @@ class VoiceFileUploadController {
     ));
     debugPrint('VOICE UPLOAD -> uploading: ${result.entry.originalName}');
 
+    // Play file-processing sound effect.
+    await _sfx.playFileProcess();
+
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('accessToken');
@@ -433,6 +438,7 @@ class VoiceFileUploadController {
 
       if (documentId == null) {
         debugPrint('VOICE UPLOAD -> upload failed (null documentId)');
+        await _sfx.playUploadError();
         _emit(state.value.copyWith(
           phase: VoiceUploadPhase.error,
           errorMessage: 'Upload failed',
@@ -446,6 +452,9 @@ class VoiceFileUploadController {
         uploadProgress: 1.0,
       ));
       debugPrint('VOICE UPLOAD -> upload complete, documentId: $documentId');
+
+      // Play upload-success sound effect.
+      await _sfx.playUploadSuccess();
 
       // Update last-opened timestamp.
       if (result.entry.id != null) {
@@ -468,6 +477,7 @@ class VoiceFileUploadController {
     } catch (e) {
       debugPrint('VOICE UPLOAD -> upload error: $e');
       if (_disposed) return;
+      await _sfx.playUploadError();
       _emit(state.value.copyWith(
         phase: VoiceUploadPhase.error,
         errorMessage: e.toString(),
