@@ -68,6 +68,59 @@ class VoiceService {
     await stopTts();
   }
 
+  /// Simplified listener for the voice file upload flow.
+  /// Does not require a [TextEditingController] — returns recognized text
+  /// via [onResult]. Supports Arabic and English locales.
+  Future<void> listenForFileName({
+    required String locale,
+    required void Function(String text, bool isFinal) onResult,
+    required VoidCallback onError,
+  }) async {
+    if (_isListening) return;
+    _retryCount = 0;
+
+    print('VOICE UPLOAD -> listenForFileName started (locale: $locale)');
+    final available = await _speech.initialize(
+      onStatus: (status) => print('STT STATUS -> $status'),
+      onError: (error) {
+        print('STT ERROR -> $error');
+        _isListening = false;
+        onError();
+      },
+    );
+    if (!available) {
+      print('STT ERROR -> not available');
+      onError();
+      return;
+    }
+
+    _isListening = true;
+
+    _speech.listen(
+      localeId: locale,
+      listenOptions: stt.SpeechListenOptions(
+        listenMode: stt.ListenMode.dictation,
+        partialResults: true,
+      ),
+      onResult: (result) {
+        final text = result.recognizedWords.trim();
+        if (text.isEmpty && result.finalResult) {
+          print('STT EMPTY FINAL RESULT');
+          _isListening = false;
+          onError();
+          return;
+        }
+        if (text.isNotEmpty) {
+          print('STT RESULT -> $text (final: ${result.finalResult})');
+          onResult(text, result.finalResult);
+          if (result.finalResult) {
+            _isListening = false;
+          }
+        }
+      },
+    );
+  }
+
   Future<void> listenToField({
     required BuildContext context,
     required TextEditingController controller,

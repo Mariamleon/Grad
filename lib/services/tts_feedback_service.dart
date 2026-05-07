@@ -43,6 +43,71 @@ class TtsFeedbackService {
     );
   }
 
+  Future<void> scheduleFilePrompt({Duration delay = Duration.zero}) {
+    return _schedule(
+      category: 'file_prompt',
+      phrases: _filePromptPhrases,
+      delay: delay,
+    );
+  }
+
+  Future<void> scheduleFileConfirmation(
+    String fileName, {
+    Duration delay = Duration.zero,
+  }) {
+    final phrases = _fileConfirmationTemplates
+        .map((t) => t.replaceAll('{name}', fileName))
+        .toList();
+    return _schedule(
+      category: 'file_confirmation',
+      phrases: phrases,
+      delay: delay,
+    );
+  }
+
+  Future<void> scheduleFileFound({Duration delay = Duration.zero}) {
+    return _schedule(
+      category: 'file_found',
+      phrases: _fileFoundPhrases,
+      delay: delay,
+    );
+  }
+
+  Future<void> scheduleFileNotFound({Duration delay = Duration.zero}) {
+    return _schedule(
+      category: 'file_not_found',
+      phrases: _fileNotFoundPhrases,
+      delay: delay,
+    );
+  }
+
+  Future<void> scheduleMultipleMatches({Duration delay = Duration.zero}) {
+    return _schedule(
+      category: 'multiple_matches',
+      phrases: _multipleMatchesPhrases,
+      delay: delay,
+    );
+  }
+
+  Future<void> scheduleUploadComplete({Duration delay = Duration.zero}) {
+    return _schedule(
+      category: 'upload_complete',
+      phrases: _uploadCompletePhrases,
+      delay: delay,
+    );
+  }
+
+  Future<void> speakNow(String text) async {
+    _ttsQueue = _ttsQueue.then((_) async {
+      if (_disposed) return;
+      await _ensureTtsConfigured();
+      await _setLanguageForText(text);
+      await _tts.stop();
+      await _tts.speak(text);
+    });
+    await _ttsQueue;
+  }
+
   void cancelPending() {
     _token += 1;
     debugPrint('TTS FEEDBACK -> cancel pending');
@@ -136,4 +201,46 @@ const List<String> _processingStartedPhrases = [
   'وصلني طلبك، هشتغل عليه حالاً',
   'انا شغال دلوقتي على اللي طلبته، استنى عليا ثانية',
   'تمام خليني اظبطهولك وهرد عليك فوراً',
+];
+
+const List<String> _filePromptPhrases = [
+  'قول اسم الملف اللي تحب تبعته',
+  'اتكلم وقولي اسم الملف',
+  'قول اسم الملف اللي عايز ترفعه',
+  'قولي اسم الملف وانا هجيبهولك',
+  'تحب ترفع ملف ايه؟ قولي اسمه',
+];
+
+const List<String> _fileConfirmationTemplates = [
+  'تمام سمعت {name}',
+  'اوكي بدور على {name}',
+  'تمام، هجيب {name} دلوقتي',
+  'سمعتك، بدور على {name}',
+];
+
+const List<String> _fileFoundPhrases = [
+  'لقيت الملف',
+  'تمام لقيت الملف وهرفعه دلوقتي',
+  'الملف موجود، هبعته دلوقتي',
+  'لقيته، استنى ثانية وانا ارفعه',
+];
+
+const List<String> _fileNotFoundPhrases = [
+  'ملقتش الملف، ممكن تقول الاسم تاني؟',
+  'مش لاقي الملف ده، جرب تقول الاسم تاني',
+  'ملقتش حاجة بالاسم ده، قول الاسم مرة تانية',
+  'الملف مش موجود، حاول تاني بإسم تاني',
+];
+
+const List<String> _multipleMatchesPhrases = [
+  'لقيت اكتر من ملف',
+  'في اكتر من ملف بالاسم ده',
+  'لقيت كذا ملف، خليني اقولهملك',
+];
+
+const List<String> _uploadCompletePhrases = [
+  'تم رفع الملف بنجاح',
+  'تمام الملف اترفع',
+  'خلاص الملف وصل وبقى في المحادثة',
+  'اوكي رفعت الملف بنجاح',
 ];

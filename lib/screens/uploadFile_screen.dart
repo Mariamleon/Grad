@@ -1,12 +1,31 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
+import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viora/components/applocal.dart';
 import 'package:viora/screens/Chat_Screen.dart';
 import 'package:viora/services/document_api_service.dart';
-import 'package:viora/services/tts_feedback_service.dart';
+import 'package:viora/services/global_gesture_controller.dart';
+import 'package:viora/services/voice_file_upload_controller.dart';
 
+/// Voice-first file upload screen for blind users.
+///
+/// When the screen opens:
+/// 1. The assistant speaks a prompt asking for the file name.
+/// 2. The user speaks the file name.
+/// 3. The assistant confirms what it heard.
+/// 4. A local fuzzy/semantic search runs.
+/// 5. If one match → auto-upload and navigate to chat.
+///    If multiple → read options, user navigates via gestures.
+///    If none → ask the user to try again.
+///
+/// Gestures (multi-match mode):
+/// - Single tap  → repeat current option
+/// - Double tap  → select current option
+/// - Swipe up    → next result
+/// - Swipe down  → previous result
+/// - Long press  → cancel / go back
+/// - Swipe right → fallback manual file picker
 class UploadfileScreen extends StatefulWidget {
   const UploadfileScreen({super.key});
 
@@ -14,547 +33,670 @@ class UploadfileScreen extends StatefulWidget {
   State<UploadfileScreen> createState() => _UploadfileScreenState();
 }
 
-class _UploadfileScreenState extends State<UploadfileScreen> {
-  final FlutterTts tts = FlutterTts();
-  late final TtsFeedbackService _feedback;
-  final DocumentApiService _documentApiService = DocumentApiService();
-  bool isLoading = false;
+class _UploadfileScreenState extends State<UploadfileScreen>
+    with SingleTickerProviderStateMixin {
+  late final VoiceFileUploadController _controller;
+  late final GlobalGestureController _gestureController;
+  late final AnimationController _pulseController;
 
   @override
   void initState() {
     super.initState();
-    _feedback = TtsFeedbackService(tts);
 
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await tts.speak(
-        "File upload. Long press to choose your file",
-      );
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat(reverse: true);
+
+    _controller = VoiceFileUploadController(
+      onFileSelected: _navigateToChat,
+    );
+
+    _gestureController = GlobalGestureController(
+      onSingleTap: _handleSingleTap,
+      onDoubleTap: _handleDoubleTap,
+      onTripleTap: _handleTripleTap,
+      onLongPress: _handleLongPress,
+      onSwipeRight: _handleSwipeRight,
+      onSwipeUp: _handleSwipeUp,
+      onSwipeDown: _handleSwipeDown,
+    );
+
+    // Start the voice flow once the widget tree is ready.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _controller.start();
     });
   }
 
   @override
   void dispose() {
-    _feedback.dispose();
-    tts.stop();
+    _controller.dispose();
+    _gestureController.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
-  /// 🔹 PICK FILE & NAVIGATE
-  Future<void> pickFiles() async {
-    try {
-      setState(() => isLoading = true);
+  // ---------------------------------------------------------------------------
+  // Navigation callback — fires when a file is selected & uploaded
+  // ---------------------------------------------------------------------------
 
-      FilePickerResult? result = await FilePicker.platform.pickFiles(
+  void _navigateToChat({
+    required String documentName,
+    required int documentId,
+    required String filePath,
+    String? authToken,
+  }) {
+    if (!mounted) return;
+    debugPrint('NAVIGATION -> intent: open_document document: $documentName');
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatScreen(
+          intent: 'open_document',
+          documentName: documentName,
+          documentId: documentId,
+          authToken: authToken,
+        ),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fallback — manual file picker (swipe right escape hatch)
+  // ---------------------------------------------------------------------------
+
+  Future<void> _pickFileManually() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
         allowMultiple: false,
         type: FileType.custom,
         allowedExtensions: ['pdf', 'doc', 'docx', 'txt'],
       );
 
       if (result != null && result.files.isNotEmpty) {
-        final selectedFile = result.files.first;
-        final documentName = selectedFile.name;
-        final filePath = selectedFile.path;
-
-        if (filePath == null || filePath.isEmpty) {
-          throw Exception('Selected file path is empty');
-        }
+        final file = result.files.first;
+        final filePath = file.path;
+        if (filePath == null || filePath.isEmpty) return;
 
         final prefs = await SharedPreferences.getInstance();
         final token = prefs.getString('accessToken');
 
-        _feedback.scheduleProcessingStarted();
-
-        final documentId = await _documentApiService.uploadDocument(
+        final docService = DocumentApiService();
+        final documentId = await docService.uploadDocument(
           filePath: filePath,
           authToken: token,
         );
 
         if (documentId == null) {
-          throw Exception('Upload failed');
+          debugPrint('MANUAL UPLOAD -> failed');
+          return;
         }
 
-        print('UPLOAD SUCCESS -> documentId: $documentId');
-
-        _feedback.cancelPending();
-        await _feedback.scheduleFileUploadSuccess();
-
         if (!mounted) return;
-
-        print('NAVIGATION -> intent: open_document document: $documentName');
-
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ChatScreen(
-              intent: 'open_document',
-              documentName: documentName,
-              documentId: documentId,
-              authToken: token,
-            ),
-          ),
+        _navigateToChat(
+          documentName: file.name,
+          documentId: documentId,
+          filePath: filePath,
+          authToken: token,
         );
       }
     } catch (e) {
-      print('UPLOAD ERROR -> $e');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: Colors.black,
-          content: Text(
-            "${getLang(context, "error_pick_files")} $e",
-            style: const TextStyle(color: Colors.white),
-          ),
-        ),
-      );
-    } finally {
-      setState(() => isLoading = false);
+      debugPrint('MANUAL PICK ERROR -> $e');
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // Gesture handlers
+  // ---------------------------------------------------------------------------
+
+  void _handleSingleTap() {
+    debugPrint('GESTURE -> single tap (repeat/announce)');
+    HapticFeedback.lightImpact();
+    _controller.repeatCurrent();
+  }
+
+  void _handleDoubleTap() {
+    debugPrint('GESTURE -> double tap (select)');
+    HapticFeedback.mediumImpact();
+    final phase = _controller.state.value.phase;
+    if (phase == VoiceUploadPhase.multipleMatches) {
+      _controller.selectCurrent();
+    } else if (phase == VoiceUploadPhase.notFound ||
+        phase == VoiceUploadPhase.error) {
+      _controller.restart();
+    }
+  }
+
+  void _handleTripleTap() {
+    debugPrint('GESTURE -> triple tap (restart)');
+    HapticFeedback.heavyImpact();
+    _controller.restart();
+  }
+
+  void _handleLongPress() {
+    debugPrint('GESTURE -> long press (go back)');
+    HapticFeedback.heavyImpact();
+    if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  void _handleSwipeRight() {
+    debugPrint('GESTURE -> swipe right (manual picker)');
+    HapticFeedback.mediumImpact();
+    _pickFileManually();
+  }
+
+  void _handleSwipeUp() {
+    debugPrint('GESTURE -> swipe up (next)');
+    HapticFeedback.lightImpact();
+    _controller.nextResult();
+  }
+
+  void _handleSwipeDown() {
+    debugPrint('GESTURE -> swipe down (previous)');
+    HapticFeedback.lightImpact();
+    _controller.previousResult();
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onLongPress: pickFiles,
-
-        child: Container(
-          width: double.infinity,
-          height: double.infinity,
-          color: Colors.white,
-          child: Column(
-            children: [
-
-              /// 🔹 SCREEN TITLE
-              Padding(
-                padding: const EdgeInsets.only(top: 70, bottom: 30),
-                child: Text(
-                  getLang(context, "file_upload"),
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black,
-                  ),
-                ),
-              ),
-
-              /// 🔹 BODY
-              Expanded(
-                child: Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 40),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        isLoading
-                            ? const CircularProgressIndicator(
-                            color: Colors.black)
-                            : SizedBox(
-                          width: 180,
-                          height: 45,
-                          child: ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.black,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              padding: EdgeInsets.zero,
-                            ),
-                            onPressed: pickFiles,
-                            child:
-                            Text(getLang(context, "upload_file")),
-                          ),
-                        ),
-
-                        const SizedBox(height: 16),
-
-                         Text(
-                          getLang(context, "pick_file"),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/*import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter_tts/flutter_tts.dart';
-import 'package:viora/components/applocal.dart';
-import 'package:viora/screens/QandA_screen.dart';
-import 'package:viora/screens/login_screen.dart';
-import 'package:viora/screens/originalFile_screen.dart';
-import 'package:viora/screens/summarizedFile_screen.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-
-class UploadfileScreen extends StatefulWidget {
-  const UploadfileScreen({super.key});
-
-  @override
-  State<UploadfileScreen> createState() => _UploadfileScreenState();
-}
-
-class _UploadfileScreenState extends State<UploadfileScreen> {
-  final FlutterTts tts = FlutterTts();
-  //List<PlatformFile> pickedFiles = [];
-  bool isLoading = false;
-  PlatformFile? selectedFile;
-  int _currentIndex = 0;
-
-  late final List<Widget> _pages = [
-    const SizedBox.shrink(),
-    OriginalFileScreen(file: null),
-    const SummarizedFileScreen(),
-    const QandAScreen(),
-  ];
-
-  late final List<String> _pageTitles = [
-    getLang(context, "file_upload"),
-    getLang(context, "original_file"),
-    getLang(context, "summarized_file"),
-    getLang(context, "q&a"),
-  ];
-
-
-  @override
-  void initState() {
-    super.initState();
-
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await tts.speak(
-        "File upload. Long press to choose your file",
-      );
-    });
-  }
-
-  @override
-  void dispose() {
-    tts.stop();
-    super.dispose();
-  }
-
-  /*Future<void> _speakPageInstructions() async {
-    await tts.speak(getLang(context, "file_upload_page"));
-  }
-
-   */
-
-  void pickFiles() async {
-    try {
-      setState(() => isLoading = true);
-      FilePickerResult? result = await FilePicker.platform.pickFiles(
-        allowMultiple: false,
-        type: FileType.custom,
-        allowedExtensions: ['pdf', 'doc', 'txt', 'docx'],
-      );
-
-      if (result != null && result.files.isNotEmpty) {
-        selectedFile = result.files.first;
-        pickedFiles = result.files;
-        _pages[1] = OriginalFileScreen(file: selectedFile);
-        setState(() => _currentIndex = 1);
-      }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("${getLang(context, "error_pick_files")} $e")),
-      );
-    } finally {
-      setState(() => isLoading = false);
-    }
-  }
-
-  /*void openFile(PlatformFile file) {
-    if (file.path != null) {
-      OpenFile.open(file.path!);
-    } else {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text("${getLang(context, "cannot_open_files")}")));
-    }
-  }
-
-  String formatFileSize(int bytes) {
-    if (bytes < 1024) return "$bytes B";
-    if (bytes < 1024 * 1024) return "${(bytes / 1024).toStringAsFixed(2)} KB";
-    return "${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB";
-  }
-
-   */
-
-  Widget _proNavItem({required String text, required int index}) {
-    final bool isSelected = _currentIndex == index;
-
     return GestureDetector(
-      onTap: () {
-        setState(() => _currentIndex = index);
-      },
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-              color: isSelected ? Colors.black : Colors.white,
-            ),
-          ),
-          const SizedBox(height: 6),
-          AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            height: 3,
-            width: isSelected ? 22 : 0,
-            decoration: BoxDecoration(
-              color: Colors.blueAccent,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFileList() {
-    if (pickedFiles.isEmpty) return const SizedBox.shrink();
-
-    return Column(
-      children: pickedFiles.map((file) {
-        return Card(
-          child: ListTile(
-            leading: const Icon(Icons.insert_drive_file),
-            title: Text(file.name),
-            subtitle: Text("${getLang(context, "size")}: ${(file.size / 1024).toStringAsFixed(2)} KB"),
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.exit_to_app, color: Colors.white),
-            onPressed: () async{
-              await FirebaseAuth.instance.signOut();
-              Navigator.pushAndRemoveUntil(
-                context,
-                MaterialPageRoute(builder: (_) => const LoginScreen()),
-                    (route) => false, // Remove all previous routes
-              );
-            },
-          ),
-          const SizedBox(height: 120),
-          Text(
-            getLang(context, _pageTitles[_currentIndex]),
-            style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold, color: Colors.white),
-          ),
-          const SizedBox(height: 50),
-          Expanded(
-            child: _currentIndex == 0
-                ? SingleChildScrollView(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 40.0, vertical: 60.0),
-                child: Column(
+      behavior: HitTestBehavior.opaque,
+      onTap: _gestureController.handleTap,
+      onLongPress: _gestureController.handleLongPress,
+      onHorizontalDragEnd: _gestureController.handleHorizontalDragEnd,
+      onVerticalDragEnd: _gestureController.handleVerticalDragEnd,
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: Semantics(
+          label: 'Voice file upload',
+          hint:
+              'Speak the file name. Swipe up or down to navigate results. Double tap to select. Long press to go back.',
+          child: SafeArea(
+            child: ValueListenableBuilder<VoiceUploadState>(
+              valueListenable: _controller.state,
+              builder: (context, uploadState, _) {
+                return Column(
                   children: [
-                    _buildFileList(),
-                    const SizedBox(height: 150),
-                    isLoading
-                        ? const CircularProgressIndicator()
-                        : SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: pickFiles,
-                        child: Text(getLang(context, "upload_file")),
+                    // Header
+                    Padding(
+                      padding: const EdgeInsets.only(top: 30, bottom: 10),
+                      child: Text(
+                        getLang(context, "file_upload"),
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black,
+                        ),
                       ),
                     ),
+
+                    // Main content
+                    Expanded(
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 32),
+                          child: _buildPhaseContent(uploadState),
+                        ),
+                      ),
+                    ),
+
+                    // Bottom status bar
+                    _buildBottomBar(uploadState),
                   ],
-                ),
-              ),
-            )
-                : _pages[_currentIndex],
-          ),
-          // Bottom navigation
-          Container(
-            height: 70,
-            decoration: const BoxDecoration(
-              color: Colors.blueAccent,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black,
-                  blurRadius: 8,
-                  offset: Offset(0, -2),
-                ),
-              ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _proNavItem(text: getLang(context, "upload"), index: 0),
-                _proNavItem(text: getLang(context, "original"), index: 1),
-                _proNavItem(text: getLang(context, "summary"), index: 2),
-                _proNavItem(text: getLang(context, "q&a"), index: 3),
-              ],
+                );
+              },
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
- */
-
-
-/*
-
-without tts
-import 'dart:io';
-import 'package:file_picker/file_picker.dart';
-import 'package:viora/screens/login_screen.dart';
-import 'package:dio/dio.dart';
-import 'dart:async';
-import 'package:flutter/material.dart';
-import 'package:open_file/open_file.dart';
-import 'package:flutter_pdfview/flutter_pdfview.dart';
-
-
-class UploadfileScreen extends StatefulWidget{
-  const UploadfileScreen({super.key});
-
-  @override
-  State<UploadfileScreen> createState() => _UploadfileScreen();
-}
-
-class _UploadfileScreen extends State<UploadfileScreen>{
-  List<PlatformFile> pickedFiles = [];
-  bool isLoading = false;
-  PlatformFile? selectedFile; // file to display content
-  String? txtContent; // text content for txt files
-
-  void pickFiles() async {
-    try{
-      setState(() {
-        isLoading= true;
-      });
-
-      FilePickerResult? result = await FilePicker.platform.pickFiles(
-        allowMultiple: true,
-        type: FileType.custom,
-        allowedExtensions: ['pdf', 'doc', 'txt', 'docx'],
-      );
-
-      if(result != null) {
-        pickedFiles = result.files;
-        setState(() {});
-      }
-
-      setState(() {
-        isLoading= false;
-      });
-    }catch(e){
-      print(e);
-      setState(() {
-        isLoading = false;
-      });
-    }
-  }
-
-  void openFile(PlatformFile file) {
-    if (file.path != null){
-      OpenFile.open(file.path!);
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Cannot open this file")),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Stack(
-        children: [
-          SizedBox.expand(
-            child: Image.asset(
-              "assets/images/background.png",
-               fit: BoxFit.cover,
-          ),
-      ),
-      Padding(
-        padding: const EdgeInsets.all(20.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            const SizedBox(height: 120),
-            const Text(
-              "File Upload",
-              style: TextStyle(
-                fontSize: 40,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
-            const SizedBox(height: 250),
-            // Show uploaded files above button
-            if (pickedFiles.isNotEmpty)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: pickedFiles.map((file) {
-                  return Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.insert_drive_file),
-                      title: Text(file.name),
-                      subtitle: Text(
-                          "Size: ${(file.size / 1024).toStringAsFixed(2)} KB"),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.open_in_new),
-                        onPressed: () => openFile(file),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-            const SizedBox(height: 20),
-
-            // Upload button
-            isLoading
-                ? const CircularProgressIndicator()
-                : SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                onPressed: pickFiles,
-                child: const Text("Upload File"),
-              ),
-            ),
-          ],
         ),
       ),
-    ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Phase-specific content
+  // ---------------------------------------------------------------------------
+
+  Widget _buildPhaseContent(VoiceUploadState uploadState) {
+    switch (uploadState.phase) {
+      case VoiceUploadPhase.idle:
+      case VoiceUploadPhase.prompting:
+        return _buildPromptingView();
+
+      case VoiceUploadPhase.listening:
+        return _buildListeningView(uploadState);
+
+      case VoiceUploadPhase.confirming:
+      case VoiceUploadPhase.searching:
+        return _buildSearchingView(uploadState);
+
+      case VoiceUploadPhase.found:
+        return _buildFoundView(uploadState);
+
+      case VoiceUploadPhase.notFound:
+        return _buildNotFoundView();
+
+      case VoiceUploadPhase.multipleMatches:
+        return _buildMultipleMatchesView(uploadState);
+
+      case VoiceUploadPhase.uploading:
+        return _buildUploadingView(uploadState);
+
+      case VoiceUploadPhase.complete:
+        return _buildCompleteView(uploadState);
+
+      case VoiceUploadPhase.error:
+        return _buildErrorView(uploadState);
+    }
+  }
+
+  Widget _buildPromptingView() {
+    return Semantics(
+      liveRegion: true,
+      label: 'Preparing to listen for file name',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _animatedMicIcon(Colors.black54),
+          const SizedBox(height: 24),
+          const Text(
+            'قول اسم الملف...',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              color: Colors.black87,
+            ),
+          ),
+        ],
       ),
     );
   }
-}*/
 
+  Widget _buildListeningView(VoiceUploadState uploadState) {
+    return Semantics(
+      liveRegion: true,
+      label: 'Listening for file name',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _animatedMicIcon(Colors.red),
+          const SizedBox(height: 24),
+          const Text(
+            'بسمعك...',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              color: Colors.red,
+            ),
+          ),
+          if (uploadState.recognizedText != null &&
+              uploadState.recognizedText!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: Text(
+                uploadState.recognizedText!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 18,
+                  color: Colors.black54,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
+  Widget _buildSearchingView(VoiceUploadState uploadState) {
+    return Semantics(
+      liveRegion: true,
+      label: 'Searching for file: ${uploadState.recognizedText}',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 48,
+            height: 48,
+            child: CircularProgressIndicator(
+              color: Colors.black,
+              strokeWidth: 3,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            'بدور على "${uploadState.recognizedText}"',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: Colors.black87,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
+  Widget _buildFoundView(VoiceUploadState uploadState) {
+    final name = uploadState.selectedFile?.entry.originalName ?? '';
+    return Semantics(
+      liveRegion: true,
+      label: 'File found: $name',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.check_circle_outline,
+              size: 64, color: Colors.green),
+          const SizedBox(height: 24),
+          const Text(
+            'لقيت الملف!',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: Colors.green,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            name,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 18,
+              color: Colors.black87,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
+  Widget _buildNotFoundView() {
+    return Semantics(
+      liveRegion: true,
+      label: 'File not found. Listening again.',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.search_off, size: 64, color: Colors.orange),
+          const SizedBox(height: 24),
+          const Text(
+            'ملقتش الملف',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              color: Colors.orange,
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'هسمعك تاني...',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 16, color: Colors.black54),
+          ),
+        ],
+      ),
+    );
+  }
 
+  Widget _buildMultipleMatchesView(VoiceUploadState uploadState) {
+    final results = uploadState.results;
+    final selected = uploadState.selectedIndex;
 
+    return Semantics(
+      liveRegion: true,
+      label:
+          'Multiple files found. Currently on ${selected + 1} of ${results.length}.',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'لقيت ${results.length} ملفات',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 24),
 
+          // List of results with highlight on selected
+          ...results.asMap().entries.map((entry) {
+            final index = entry.key;
+            final result = entry.value;
+            final isSelected = index == selected;
+
+            return Semantics(
+              selected: isSelected,
+              label:
+                  '${index + 1}. ${result.entry.originalName}',
+              child: Container(
+                width: double.infinity,
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 14,
+                ),
+                decoration: BoxDecoration(
+                  color: isSelected ? Colors.black : Colors.white,
+                  border: Border.all(
+                    color: isSelected ? Colors.black : Colors.grey.shade300,
+                    width: isSelected ? 2 : 1,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '${index + 1}. ${result.entry.originalName}',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight:
+                        isSelected ? FontWeight.w700 : FontWeight.w400,
+                    color: isSelected ? Colors.white : Colors.black87,
+                  ),
+                ),
+              ),
+            );
+          }),
+
+          const SizedBox(height: 20),
+          const Text(
+            'سوايب لفوق/تحت للتنقل • ضغطتين للاختيار',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: Colors.black45),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUploadingView(VoiceUploadState uploadState) {
+    final name = uploadState.selectedFile?.entry.originalName ?? '';
+    return Semantics(
+      liveRegion: true,
+      label: 'Uploading file: $name',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 48,
+            height: 48,
+            child: CircularProgressIndicator(
+              color: Colors.black,
+              strokeWidth: 3,
+            ),
+          ),
+          const SizedBox(height: 24),
+          Text(
+            'بنرفع $name',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+              color: Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 40),
+            child: LinearProgressIndicator(
+              value: uploadState.uploadProgress > 0
+                  ? uploadState.uploadProgress
+                  : null,
+              color: Colors.black,
+              backgroundColor: Colors.grey.shade200,
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(3),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompleteView(VoiceUploadState uploadState) {
+    final name = uploadState.selectedFile?.entry.originalName ?? '';
+    return Semantics(
+      liveRegion: true,
+      label: 'Upload complete: $name',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.cloud_done_outlined,
+              size: 64, color: Colors.green),
+          const SizedBox(height: 24),
+          const Text(
+            'تم رفع الملف بنجاح!',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: Colors.green,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            name,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 18, color: Colors.black87),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorView(VoiceUploadState uploadState) {
+    return Semantics(
+      liveRegion: true,
+      label: 'Upload error. Double tap to retry.',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.error_outline, size: 64, color: Colors.red),
+          const SizedBox(height: 24),
+          const Text(
+            'حصل مشكلة',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w600,
+              color: Colors.red,
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'اضغط مرتين عشان تحاول تاني',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 16, color: Colors.black54),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared widgets
+  // ---------------------------------------------------------------------------
+
+  Widget _animatedMicIcon(Color color) {
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (context, child) {
+        final scale = 1.0 + (_pulseController.value * 0.15);
+        return Transform.scale(
+          scale: scale,
+          child: Icon(Icons.mic, size: 64, color: color),
+        );
+      },
+    );
+  }
+
+  Widget _buildBottomBar(VoiceUploadState uploadState) {
+    String statusText;
+    switch (uploadState.phase) {
+      case VoiceUploadPhase.idle:
+      case VoiceUploadPhase.prompting:
+        statusText = 'جاهزين نسمعك';
+        break;
+      case VoiceUploadPhase.listening:
+        statusText = 'بسمعك...';
+        break;
+      case VoiceUploadPhase.confirming:
+        statusText = 'فاهمينك...';
+        break;
+      case VoiceUploadPhase.searching:
+        statusText = 'بندور...';
+        break;
+      case VoiceUploadPhase.found:
+        statusText = 'لقينا الملف';
+        break;
+      case VoiceUploadPhase.notFound:
+        statusText = 'ملقيناش الملف';
+        break;
+      case VoiceUploadPhase.multipleMatches:
+        statusText = 'اختار من ${uploadState.results.length} ملفات';
+        break;
+      case VoiceUploadPhase.uploading:
+        statusText = 'بنرفع...';
+        break;
+      case VoiceUploadPhase.complete:
+        statusText = 'تم!';
+        break;
+      case VoiceUploadPhase.error:
+        statusText = 'خطأ';
+        break;
+    }
+
+    return Semantics(
+      label: 'Status: $statusText',
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 24),
+        decoration: BoxDecoration(
+          color: Colors.black,
+          border: Border(top: BorderSide(color: Colors.grey.shade300)),
+        ),
+        child: Text(
+          statusText,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: Colors.white,
+            letterSpacing: 0.5,
+          ),
+        ),
+      ),
+    );
+  }
+}

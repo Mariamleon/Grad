@@ -10,15 +10,25 @@ class FileIndexRepository {
 
   Future<Database> get _db async => FileIndexDatabase.instance.database;
 
+  /// In-memory cache to avoid re-querying SQLite on every search.
+  List<FileIndexEntry>? _cache;
+
   Future<void> initialize() async {
     await _db;
     await _seedDummyDataIfEmpty();
   }
 
   Future<List<FileIndexEntry>> fetchAll() async {
+    if (_cache != null) return _cache!;
     final db = await _db;
     final rows = await db.query('file_index');
-    return rows.map(FileIndexEntry.fromMap).toList();
+    _cache = rows.map(FileIndexEntry.fromMap).toList();
+    return _cache!;
+  }
+
+  /// Invalidate the in-memory cache (e.g. after adding new files).
+  void invalidateCache() {
+    _cache = null;
   }
 
   Future<void> upsert(FileIndexEntry entry) async {
@@ -28,6 +38,7 @@ class FileIndexRepository {
       entry.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+    invalidateCache();
   }
 
   Future<void> updateLastOpened(int id, DateTime when) async {
@@ -54,6 +65,11 @@ class FileIndexRepository {
         category: 'math',
       ),
       _dummyEntry(
+        originalName: 'Calculus Final.pdf',
+        path: '/storage/emulated/0/Documents/Calculus Final.pdf',
+        category: 'math',
+      ),
+      _dummyEntry(
         originalName: 'رياضة اساسيات.pdf',
         path: '/storage/emulated/0/Documents/رياضة اساسيات.pdf',
         category: 'math',
@@ -67,6 +83,21 @@ class FileIndexRepository {
         originalName: 'Physics Chapter 2.txt',
         path: '/storage/emulated/0/Documents/Physics Chapter 2.txt',
         category: 'physics',
+      ),
+      _dummyEntry(
+        originalName: 'Linear Algebra Notes.pdf',
+        path: '/storage/emulated/0/Documents/Linear Algebra Notes.pdf',
+        category: 'math',
+      ),
+      _dummyEntry(
+        originalName: 'محاضرة الكيمياء.pdf',
+        path: '/storage/emulated/0/Documents/محاضرة الكيمياء.pdf',
+        category: 'chemistry',
+      ),
+      _dummyEntry(
+        originalName: 'Data Structures.pdf',
+        path: '/storage/emulated/0/Documents/Data Structures.pdf',
+        category: 'cs',
       ),
     ];
 

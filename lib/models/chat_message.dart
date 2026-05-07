@@ -18,6 +18,9 @@ class ChatMessage {
   final bool isLoading;
   final bool hasError;
   final DateTime? createdAt;
+  final bool isFileUpload;
+  final String? fileName;
+  final String? filePath;
 
   const ChatMessage({
     required this.localId,
@@ -34,6 +37,9 @@ class ChatMessage {
     this.isLoading = false,
     this.hasError = false,
     this.createdAt,
+    this.isFileUpload = false,
+    this.fileName,
+    this.filePath,
   });
 
   ChatMessage copyWith({
@@ -51,6 +57,9 @@ class ChatMessage {
     bool? isLoading,
     bool? hasError,
     DateTime? createdAt,
+    bool? isFileUpload,
+    String? fileName,
+    String? filePath,
   }) {
     return ChatMessage(
       localId: localId ?? this.localId,
@@ -67,6 +76,9 @@ class ChatMessage {
       isLoading: isLoading ?? this.isLoading,
       hasError: hasError ?? this.hasError,
       createdAt: createdAt ?? this.createdAt,
+      isFileUpload: isFileUpload ?? this.isFileUpload,
+      fileName: fileName ?? this.fileName,
+      filePath: filePath ?? this.filePath,
     );
   }
 
@@ -88,6 +100,9 @@ class ChatMessage {
       isLoading: json['isLoading'] == true,
       hasError: json['hasError'] == true,
       createdAt: _parseDateTime(json['createdAt']),
+      isFileUpload: json['isFileUpload'] == true,
+      fileName: json['fileName']?.toString(),
+      filePath: json['filePath']?.toString(),
     );
   }
 
