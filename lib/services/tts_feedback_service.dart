@@ -204,6 +204,46 @@ const List<String> _processingStartedPhrases = [
 ];
 
 const List<String> _filePromptPhrases = [
+  'Say the name of the file you want to upload',
+  'Speak the file name now',
+  'Tell me the file name you want to send',
+  'What file would you like to upload? Say the name',
+  'Say the file name and I will find it for you',
+];
+
+const List<String> _fileConfirmationTemplates = [
+  'Got it. Searching for {name}',
+  'Okay, looking for {name}',
+  'I heard {name}. Let me find it now',
+  'Searching for {name} now',
+];
+
+const List<String> _fileFoundPhrases = [
+  'I found the file',
+  'File found. Uploading now',
+  'Got it. The file is ready to upload',
+  'Found it. Give me a moment to upload',
+];
+
+const List<String> _fileNotFoundPhrases = [
+  'I could not find the file. Could you say the name again?',
+  'No file found with that name. Please try again',
+  'I did not find anything with that name. Say it one more time',
+  'File not found. Try a different name',
+];
+
+const List<String> _multipleMatchesPhrases = [
+  'I found more than one file',
+  'There are multiple files with that name',
+  'I found several files. Let me read them for you',
+];
+
+const List<String> _uploadCompletePhrases = [
+  'File uploaded successfully',
+  'Done. The file has been uploaded',
+  'Upload complete. The file is now in the chat',
+  'All set. File uploaded successfully',
+];
   'قول اسم الملف اللي تحب تبعته',
   'اتكلم وقولي اسم الملف',
   'قول اسم الملف اللي عايز ترفعه',

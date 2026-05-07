@@ -118,8 +118,8 @@ class VoiceFileUploadController {
   Timer? _debounceTimer;
   String? _lastProcessedText;
 
-  // Arabic locale for STT
-  static const String _arabicLocale = 'ar-EG';
+  // STT locale
+  static const String _sttLocale = 'en-US';
 
   // -------------------------------------------------------------------------
   // Lifecycle
@@ -178,7 +178,7 @@ class VoiceFileUploadController {
     debugPrint('VOICE UPLOAD -> listening started');
 
     await _voiceService.listenForFileName(
-      locale: _arabicLocale,
+      locale: _sttLocale,
       onResult: _onSpeechResult,
       onError: _onSpeechError,
     );
@@ -327,7 +327,7 @@ class VoiceFileUploadController {
     // Announce gesture instructions.
     if (!_disposed) {
       await _feedback.speakNow(
-        'اعمل سوايب لفوق أو لتحت عشان تتنقل، واضغط مرتين عشان تختار',
+        'Swipe up or down to navigate. Double tap to select.',
       );
     }
   }
@@ -437,7 +437,7 @@ class VoiceFileUploadController {
           phase: VoiceUploadPhase.error,
           errorMessage: 'Upload failed',
         ));
-        await _feedback.speakNow('حصل مشكلة في رفع الملف، حاول تاني');
+        await _feedback.speakNow('Upload failed. Please try again.');
         return;
       }
 
@@ -472,7 +472,7 @@ class VoiceFileUploadController {
         phase: VoiceUploadPhase.error,
         errorMessage: e.toString(),
       ));
-      await _feedback.speakNow('حصل مشكلة في رفع الملف، حاول تاني');
+      await _feedback.speakNow('Upload failed. Please try again.');
     }
   }
 
@@ -489,34 +489,34 @@ class VoiceFileUploadController {
     switch (state.value.phase) {
       case VoiceUploadPhase.idle:
       case VoiceUploadPhase.prompting:
-        _feedback.speakNow('بنجهز عشان نسمعك');
+        _feedback.speakNow('Getting ready to listen');
         break;
       case VoiceUploadPhase.listening:
-        _feedback.speakNow('بنسمعك دلوقتي، قول اسم الملف');
+        _feedback.speakNow('Listening now. Say the file name.');
         break;
       case VoiceUploadPhase.confirming:
       case VoiceUploadPhase.searching:
-        _feedback.speakNow('بندور على الملف');
+        _feedback.speakNow('Searching for the file');
         break;
       case VoiceUploadPhase.found:
         final name = state.value.selectedFile?.entry.originalName ?? '';
-        _feedback.speakNow('لقينا $name');
+        _feedback.speakNow('Found $name');
         break;
       case VoiceUploadPhase.notFound:
-        _feedback.speakNow('ملقناش الملف');
+        _feedback.speakNow('File not found');
         break;
       case VoiceUploadPhase.multipleMatches:
         final count = state.value.results.length;
-        _feedback.speakNow('في $count ملفات');
+        _feedback.speakNow('$count files found');
         break;
       case VoiceUploadPhase.uploading:
-        _feedback.speakNow('بنرفع الملف');
+        _feedback.speakNow('Uploading the file');
         break;
       case VoiceUploadPhase.complete:
-        _feedback.speakNow('تم رفع الملف بنجاح');
+        _feedback.speakNow('File uploaded successfully');
         break;
       case VoiceUploadPhase.error:
-        _feedback.speakNow('حصل مشكلة، حاول تاني');
+        _feedback.speakNow('Something went wrong. Please try again.');
         break;
     }
   }
