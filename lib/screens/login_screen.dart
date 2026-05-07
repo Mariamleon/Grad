@@ -589,7 +589,7 @@ class _LoginScreenState extends State<LoginScreen> {
   DateTime lastTapTime = DateTime.now();
 
   // ✅ Backend URL
-  static const String baseUrl = 'http://192.168.1.9:5000';
+  static const String baseUrl = 'http://172.20.10.2:5000';
 
   @override
   void initState() {

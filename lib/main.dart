@@ -1,23 +1,42 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viora/screens/Chat_Screen.dart';
 import 'package:viora/screens/QandA_screen.dart';
 import 'package:viora/screens/homePage_screen.dart';
 import 'package:viora/screens/originalFile_screen.dart';
+import 'package:viora/screens/sceneUnderstanding_screen.dart';
 import 'package:viora/screens/summarizedFile_screen.dart';
 import 'package:viora/screens/uploadFile_screen.dart';
 import 'package:viora/screens/welcome_screen.dart';
 import 'package:viora/theme/theme.dart';
 import 'package:viora/components/applocal.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:viora/services/file_index_repository.dart';
 
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  try {
+    await FileIndexRepository.instance.initialize();
+  } catch (_) {
+    // Continue app launch even if indexing fails.
+  }
   runApp(const MyApp());
 }
 
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
+
+  Future<Widget> _getStartScreen() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('accessToken');
+
+    if (token != null && token.isNotEmpty) {
+      return const WelcomeScreen(); // ✅ stay logged in
+    } else {
+      return const WelcomeScreen(); // ❌ not logged in
+    }
+  }
 
   // This widget is the root of your application.
   @override
@@ -26,14 +45,28 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'Viora App',
       theme: lightMode,
-      initialRoute: '/',
+      //   initialRoute: '/',
+      home: FutureBuilder<Widget>(
+        future: _getStartScreen(),
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          return snapshot.data!;
+        },
+      ),
+
       routes: {
-        '/': (context) => const WelcomeScreen(),
+        //  '/': (context) => const WelcomeScreen(),
+        '/welcome': (context) => const WelcomeScreen(), // 👈 ADD THIS
         '/upload_file': (context) => const UploadfileScreen(),
         '/original_file': (context) => const OriginalFileScreen(),
         '/summarized_file': (context) => const SummarizedFileScreen(),
         '/qa_file': (context) => const QandAScreen(),
-        '/home_page' : (context) => const HomeScreen(),
+        '/home_page': (context) => const HomeScreen(),
+        '/scene_understanding': (context) => const SceneUnderstandingScreen(),
       },
       onGenerateRoute: (settings) {
         if (settings.name == '/chat') {

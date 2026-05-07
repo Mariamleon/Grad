@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:viora/components/applocal.dart';
 import 'package:viora/screens/Chat_Screen.dart';
 import 'package:viora/services/document_api_service.dart';
+import 'package:viora/services/tts_feedback_service.dart';
 
 class UploadfileScreen extends StatefulWidget {
   const UploadfileScreen({super.key});
@@ -15,12 +16,14 @@ class UploadfileScreen extends StatefulWidget {
 
 class _UploadfileScreenState extends State<UploadfileScreen> {
   final FlutterTts tts = FlutterTts();
+  late final TtsFeedbackService _feedback;
   final DocumentApiService _documentApiService = DocumentApiService();
   bool isLoading = false;
 
   @override
   void initState() {
     super.initState();
+    _feedback = TtsFeedbackService(tts);
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await tts.speak(
@@ -31,6 +34,7 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
 
   @override
   void dispose() {
+    _feedback.dispose();
     tts.stop();
     super.dispose();
   }
@@ -58,6 +62,8 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
         final prefs = await SharedPreferences.getInstance();
         final token = prefs.getString('accessToken');
 
+        _feedback.scheduleProcessingStarted();
+
         final documentId = await _documentApiService.uploadDocument(
           filePath: filePath,
           authToken: token,
@@ -69,7 +75,8 @@ class _UploadfileScreenState extends State<UploadfileScreen> {
 
         print('UPLOAD SUCCESS -> documentId: $documentId');
 
-        await tts.stop(); // stop TTS before navigation
+        _feedback.cancelPending();
+        await _feedback.scheduleFileUploadSuccess();
 
         if (!mounted) return;
 
@@ -544,6 +551,8 @@ class _UploadfileScreen extends State<UploadfileScreen>{
     );
   }
 }*/
+
+
 
 
 

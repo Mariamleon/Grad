@@ -6,7 +6,7 @@ class DocumentApiService {
   final Dio _dio;
 
   static const String _baseUrl = 'http://172.20.10.2:5000';
-  static const String _uploadPath = '/api/Document/upload';
+  static const String _uploadPath = '/api/Document/upload-file';
 
   DocumentApiService({Dio? dio}) : _dio = dio ?? Dio();
 

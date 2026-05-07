@@ -2,10 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:viora/services/text_processing.dart';
+import 'package:viora/services/tts_feedback_service.dart';
 
 class VoiceService {
   final stt.SpeechToText _speech = stt.SpeechToText();
   final FlutterTts _tts = FlutterTts();
+  late final TtsFeedbackService _feedback = TtsFeedbackService(_tts);
+  Future<void>? _ttsConfigFuture;
+  Future<void> _ttsQueue = Future.value();
+
+  static final RegExp _arabicRegex = RegExp(r'[\u0600-\u06FF]');
+  static const String _arabicLocale = 'ar-EG';
+  static const String _englishLocale = 'en-US';
+
+  VoiceService();
 
   bool _isListening = false;
   int _retryCount = 0;
@@ -18,7 +28,28 @@ class VoiceService {
   Future<void> speak(String text) async {
     if (text.isEmpty) return;
     print("TTS PLAY -> $text");
-    await _tts.speak(text);
+    _ttsQueue = _ttsQueue.then((_) async {
+      await _ensureTtsConfigured();
+      await _setLanguageForText(text);
+      await _tts.stop();
+      await _tts.speak(text);
+    });
+    await _ttsQueue;
+  }
+
+  Future<void> _ensureTtsConfigured() {
+    _ttsConfigFuture ??= () async {
+      await _tts.setSpeechRate(0.5);
+      await _tts.setPitch(1.0);
+      await _tts.setVolume(1.0);
+      await _tts.awaitSpeakCompletion(true);
+    }();
+    return _ttsConfigFuture!;
+  }
+
+  Future<void> _setLanguageForText(String text) async {
+    final locale = _arabicRegex.hasMatch(text) ? _arabicLocale : _englishLocale;
+    await _tts.setLanguage(locale);
   }
 
   Future<void> stopTts() async {
@@ -32,6 +63,7 @@ class VoiceService {
   }
 
   Future<void> dispose() async {
+    _feedback.dispose();
     await stopListening();
     await stopTts();
   }
@@ -83,6 +115,7 @@ class VoiceService {
       onError: (error) {
         print("STT ERROR -> $error");
         _isListening = false;
+        _feedback.scheduleSpeechNotUnderstood();
       },
     );
     if (!available) {
@@ -178,6 +211,7 @@ class VoiceService {
   }) async {
     if (_retryCount >= maxRetries) {
       _isListening = false;
+      _feedback.scheduleSpeechNotUnderstood();
       return;
     }
     _retryCount++;

@@ -2,16 +2,21 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:audioplayers/audioplayers.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:record/record.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:viora/models/chat_message.dart';
+import 'package:viora/services/audio_playback_service.dart';
 import 'package:viora/services/chat_api_service.dart';
+import 'package:viora/services/global_gesture_controller.dart';
+import 'package:viora/services/voice_service.dart';
+import 'package:viora/widgets/accessible_audio_bubble.dart';
 
 class ChatScreen extends StatefulWidget {
   final String intent;
@@ -34,35 +39,40 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final List<Map<String, String>> messages = [
-    {
-      'sender': 'assistant',
-      'text':
-          'Hello! How can I help you with your studies today? I can read your textbooks or explain complex topics in a simple way.'
-    },
-  ];
-
+  final List<ChatMessage> messages = [];
   final List<ChatSummary> _chatHistory = [];
 
   final TextEditingController _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
-  final AudioPlayer _audioPlayer = AudioPlayer();
   final Dio _dio = Dio();
   final AudioRecorder _recorder = AudioRecorder();
   final ChatApiService _chatApiService = ChatApiService();
+  final AudioPlaybackService _audioPlaybackService =
+      AudioPlaybackService.instance;
+
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final VoiceService _voiceService = VoiceService();
+  late final GlobalGestureController _gestureController;
+
+  final List<String> _playbackHistory = [];
+  int _playbackHistoryIndex = -1;
+  int _focusedChatIndex = 0;
+  bool _isDrawerOpen = false;
 
   bool _isListening = false;
   bool _isLoading = false;
   bool _isRecordingPaused = false;
-  bool _isAudioPaused = false;
   bool _isChatHistoryLoading = false;
   bool _hasLoadedChatHistory = false;
-  String? _currentAudioPath;
+  bool _isChatAudioLoading = false;
+  bool _hasLoadedChatAudio = false;
+  String? _lastLoadedChatId;
   String? _chatId;
   String? _authToken;
   String _documentName = '';
   String _intent = '';
   String? _lastPickedDocumentName;
+  int _localMessageSeed = 0;
 
   static const String _apiBaseUrl = 'http://172.20.10.2:5000';
   static const String _transcribeEndpointPath = '/api/Speech/transcribe';
@@ -78,21 +88,40 @@ class _ChatScreenState extends State<ChatScreen> {
     _intent = widget.intent;
     _chatId = widget.chatId;
     _authToken = widget.authToken;
+    _audioPlaybackService.initialize();
+
+    _gestureController = GlobalGestureController(
+      onSingleTap: _handleSingleTap,
+      onDoubleTap: _handleDoubleTap,
+      onTripleTap: _handleTripleTap,
+      onLongPress: _handleLongPress,
+      onSwipeRight: _handleSwipeRight,
+      onSwipeUp: _handleSwipeUp,
+      onSwipeDown: _handleSwipeDown,
+    );
+
+    _addMessage(
+      ChatSender.assistant,
+      'Hello! How can I help you with your studies today? I can read your textbooks or explain complex topics in a simple way.',
+      triggerTts: false,
+    );
 
     debugPrint('NAVIGATION -> intent: $_intent document: $_documentName');
     if (widget.documentId != null && _documentName.isNotEmpty) {
       _lastPickedDocumentName = _documentName;
-      _addMessage('user', 'Uploaded file: $_documentName');
+      _addMessage(ChatSender.user, 'Uploaded file: $_documentName');
     }
     _loadAuthToken();
     if ((_authToken ?? '').isNotEmpty) {
       _fetchChatHistory();
+      _loadChatAudioHistory();
     }
   }
 
   Future<void> _loadAuthToken() async {
     if ((_authToken ?? '').isNotEmpty) {
       _fetchChatHistory();
+      _loadChatAudioHistory();
       return;
     }
     final prefs = await SharedPreferences.getInstance();
@@ -100,6 +129,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if ((token ?? '').isNotEmpty) {
       setState(() => _authToken = token);
       await _fetchChatHistory();
+      await _loadChatAudioHistory();
     }
   }
 
@@ -134,23 +164,25 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _gestureController.dispose();
+    _voiceService.dispose();
     _textController.dispose();
     _scrollController.dispose();
-    _audioPlayer.dispose();
     _recorder.dispose();
+    _audioPlaybackService.stopAll(announce: false);
     super.dispose();
   }
 
   Future<void> _openDocument() async {
     if (_lastPickedDocumentName == null) {
-      _addMessage('assistant', 'No document selected.');
+      _addMessage(ChatSender.assistant, 'No document selected.');
       return;
     }
 
     debugPrint("OPENING FILE -> $_lastPickedDocumentName");
 
     _addMessage(
-      'assistant',
+      ChatSender.assistant,
       'Opening $_lastPickedDocumentName...',
     );
 
@@ -169,22 +201,66 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  int _addMessage(String sender, String text, {bool triggerTts = true}) {
+  int _addMessage(
+    ChatSender sender,
+    String text, {
+    bool triggerTts = true,
+    String? messageId,
+    bool isAudio = false,
+    String? audioUrl,
+    String? localCachedPath,
+  }) {
     final index = messages.length;
+    final message = ChatMessage(
+      localId: _newLocalId(),
+      sender: sender,
+      text: text,
+      messageId: messageId,
+      isAudio: isAudio,
+      audioUrl: audioUrl,
+      localCachedPath: localCachedPath,
+    );
+
     setState(() {
-      messages.add({'sender': sender, 'text': text});
+      messages.add(message);
     });
     _scrollToBottom();
 
-    if (sender == 'assistant' && triggerTts) {
+    if (sender == ChatSender.assistant && triggerTts) {
       _sendTtsRequestForMessage(messageText: text, messageIndex: index);
     }
 
-    if (sender == 'assistant') {
+    if (sender == ChatSender.assistant) {
       _refreshChatHistory();
     }
 
     return index;
+  }
+
+  String _newLocalId() {
+    _localMessageSeed += 1;
+    return 'local_${DateTime.now().millisecondsSinceEpoch}_$_localMessageSeed';
+  }
+
+  int _findMessageIndex(String messageKey) {
+    return messages.indexWhere(
+      (message) => (message.messageId ?? message.localId) == messageKey,
+    );
+  }
+
+  void _updateMessageAt(int index, ChatMessage updated) {
+    if (!mounted || index < 0 || index >= messages.length) return;
+    setState(() {
+      messages[index] = updated;
+    });
+  }
+
+  void _syncMessage(ChatMessage updated) {
+    final messageKey = updated.messageId ?? updated.localId;
+    final index = _findMessageIndex(messageKey);
+    if (index >= 0) {
+      _updateMessageAt(index, updated);
+    }
   }
 
   void _scrollToBottom() {
@@ -199,42 +275,16 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  Future<String> _saveAudioBytes(Uint8List bytes) async {
+  Future<String> _saveAudioBytes(
+    Uint8List bytes, {
+    String extension = 'mp3',
+  }) async {
     final tempDir = await getTemporaryDirectory();
     final file = File(
-      '${tempDir.path}/viora_tts_${DateTime.now().millisecondsSinceEpoch}.mp3',
+      '${tempDir.path}/viora_audio_${DateTime.now().millisecondsSinceEpoch}.$extension',
     );
     await file.writeAsBytes(bytes, flush: true);
     return file.path;
-  }
-
-  Future<void> _playAudio(String path, {bool restart = false}) async {
-    if (restart || _currentAudioPath != path) {
-      await _audioPlayer.stop();
-      await _audioPlayer.play(DeviceFileSource(path));
-      _currentAudioPath = path;
-      _isAudioPaused = false;
-      debugPrint('PLAY AUDIO');
-      return;
-    }
-
-    if (_isAudioPaused) {
-      await _audioPlayer.resume();
-      _isAudioPaused = false;
-      debugPrint('PLAY AUDIO');
-    } else {
-      await _audioPlayer.pause();
-      _isAudioPaused = true;
-      debugPrint('PAUSE AUDIO');
-    }
-  }
-
-  Future<void> _restartAudio(String path) async {
-    await _audioPlayer.stop();
-    await _audioPlayer.play(DeviceFileSource(path));
-    _currentAudioPath = path;
-    _isAudioPaused = false;
-    debugPrint('RESTART AUDIO');
   }
 
   Future<void> _sendTtsRequestForMessage({
@@ -275,16 +325,17 @@ class _ChatScreenState extends State<ChatScreen> {
         return;
       }
 
-      final audioPath = await _saveAudioBytes(rawBytes);
+      final audioPath = await _saveAudioBytes(rawBytes, extension: 'mp3');
       debugPrint('AUDIO RECEIVED -> saved');
 
       if (messageIndex < messages.length) {
-        setState(() {
-          messages[messageIndex]['audioPath'] = audioPath;
-        });
+        final updated = messages[messageIndex].copyWith(
+          isAudio: true,
+          localCachedPath: audioPath,
+        );
+        _updateMessageAt(messageIndex, updated);
+        await _playOrPauseMessage(updated, restart: true);
       }
-
-      await _playAudio(audioPath, restart: true);
     } catch (e, stackTrace) {
       debugPrint('ERROR -> $e $stackTrace');
     }
@@ -296,7 +347,10 @@ class _ChatScreenState extends State<ChatScreen> {
       final result = await Permission.microphone.request();
       if (!result.isGranted) {
         debugPrint('ERROR -> Microphone permission not granted');
-        _addMessage('assistant', 'Microphone permission is required.');
+        _addMessage(
+          ChatSender.assistant,
+          'Microphone permission is required.',
+        );
         return;
       }
     }
@@ -304,7 +358,10 @@ class _ChatScreenState extends State<ChatScreen> {
     final hasPermission = await _recorder.hasPermission();
     if (!hasPermission) {
       debugPrint('ERROR -> Recorder permission check failed');
-      _addMessage('assistant', 'Microphone permission is required.');
+      _addMessage(
+        ChatSender.assistant,
+        'Microphone permission is required.',
+      );
       return;
     }
 
@@ -345,17 +402,17 @@ class _ChatScreenState extends State<ChatScreen> {
     final audioFile = File(audioPath);
     if (!await audioFile.exists()) {
       debugPrint('ERROR -> Audio file not found: $audioPath');
-      _addMessage('assistant', 'No audio captured. Please try again.');
+      _addMessage(ChatSender.assistant, 'No audio captured. Please try again.');
       return;
     }
     final audioSize = await audioFile.length();
     if (audioSize == 0) {
       debugPrint('ERROR -> Audio file is empty');
-      _addMessage('assistant', 'No audio captured. Please try again.');
+      _addMessage(ChatSender.assistant, 'No audio captured. Please try again.');
       return;
     }
 
-    _addMessage('user', 'Voice message sent');
+    _addMessage(ChatSender.user, 'Voice message sent');
     debugPrint("STEP 1 → AUDIO RECORDED");
     await _sendTranscribeRequest(audioPath: audioPath);
   }
@@ -394,7 +451,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _documentName = selectedFile.name;
       _lastPickedDocumentName = selectedFile.name;
       debugPrint('DOCUMENT PICKED -> $_documentName');
-      _addMessage('assistant', 'Selected document: $_documentName');
+      _addMessage(
+        ChatSender.assistant,
+        'Selected document: $_documentName',
+      );
 
       await _handleSend(
         text: 'open document $_documentName',
@@ -421,14 +481,16 @@ class _ChatScreenState extends State<ChatScreen> {
     if (messageText.isEmpty) return;
 
     _textController.clear();
-    _addMessage('user', messageText);
+    _addMessage(ChatSender.user, messageText);
 
     final resolvedDocument = _resolveDocumentName(messageText);
     debugPrint(
         'TEXT INPUT -> intent: ${overrideIntent ?? _intent} document: $resolvedDocument');
 
     _addMessage(
-        'assistant', 'Text received. Press the mic to send your request.');
+      ChatSender.assistant,
+      'Text received. Press the mic to send your request.',
+    );
   }
 
   int? _tryParseInt(String? value) {
@@ -451,21 +513,13 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  String _responseBytesToText(dynamic data) {
-    if (data is List<int>) {
-      return utf8.decode(data, allowMalformed: true);
-    }
-    if (data is String) return data;
-    return data?.toString() ?? '';
-  }
-
   Future<void> _sendTranscribeRequest({required String audioPath}) async {
     debugPrint("STEP 2 → TRANSCRIBE START");
 
     final token = _authToken ?? widget.authToken;
     if ((token ?? '').isEmpty) {
       debugPrint('ERROR -> Missing auth token');
-      _addMessage('assistant', 'Please log in to continue.');
+      _addMessage(ChatSender.assistant, 'Please log in to continue.');
       return;
     }
 
@@ -475,13 +529,13 @@ class _ChatScreenState extends State<ChatScreen> {
       final audioFile = File(audioPath);
       if (!await audioFile.exists()) {
         debugPrint('ERROR -> Audio file not found before upload');
-        _addMessage('assistant', 'No audio captured. Please try again.');
+        _addMessage(ChatSender.assistant, 'No audio captured. Please try again.');
         return;
       }
       final audioSize = await audioFile.length();
       if (audioSize == 0) {
         debugPrint('ERROR -> Audio file is empty before upload');
-        _addMessage('assistant', 'No audio captured. Please try again.');
+        _addMessage(ChatSender.assistant, 'No audio captured. Please try again.');
         return;
       }
 
@@ -523,14 +577,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (response.statusCode! >= 500) {
         debugPrint("STOP → API error");
-        _addMessage('assistant', 'Server error. Please try again later.',
+        _addMessage(ChatSender.assistant, 'Server error. Please try again later.',
             triggerTts: false);
         return;
       }
 
       if (response.statusCode != 200) {
         debugPrint("STOP → Transcribe failed");
-        _addMessage('assistant', 'Transcription failed.', triggerTts: false);
+        _addMessage(ChatSender.assistant, 'Transcription failed.',
+            triggerTts: false);
         return;
       }
 
@@ -541,7 +596,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (rawBytes.isEmpty) {
         debugPrint("STOP → Invalid response from backend");
-        _addMessage('assistant', 'No response received. Please try again.');
+        _addMessage(
+          ChatSender.assistant,
+          'No response received. Please try again.',
+        );
         return;
       }
 
@@ -550,7 +608,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
         if (jsonText.trim().isEmpty) {
           debugPrint('RESPONSE EMPTY');
-          _addMessage('assistant', 'No response received.');
+          _addMessage(ChatSender.assistant, 'No response received.');
           return;
         }
 
@@ -561,26 +619,29 @@ class _ChatScreenState extends State<ChatScreen> {
             jsonData['message']?.toString() ?? jsonData['text']?.toString();
 
         final audioUrl = jsonData['audioUrl']?.toString();
+        final messageId = jsonData['messageId']?.toString() ??
+            jsonData['id']?.toString();
 
         // STEP 3 → INTENT (JUST LOGGING, NOT USED FOR ROUTING)
         debugPrint("STEP 3 → INTENT DETECTED → ${jsonData['intent']}");
 
         if (audioUrl != null && audioUrl.isNotEmpty) {
-          final audioResponse = await Dio().get<List<int>>(
-            audioUrl,
-            options: Options(responseType: ResponseType.bytes),
+          final index = _addMessage(
+            ChatSender.assistant,
+            responseText ?? 'Voice message',
+            triggerTts: false,
+            messageId: messageId,
+            isAudio: true,
+            audioUrl: audioUrl,
           );
-
-          await _handleAudioResponse(Uint8List.fromList(audioResponse.data!));
-          _addMessage('assistant', 'Audio response received',
-              triggerTts: false);
+          await _playOrPauseMessage(messages[index], restart: true);
           return;
         }
 
         final text = responseText ?? 'Done';
         final intent = jsonData['intent']?.toString();
 
-        _addMessage('assistant', text);
+        _addMessage(ChatSender.assistant, text);
 
 // handle intent properly
         await _handleIntent(intent, jsonData);
@@ -592,14 +653,17 @@ class _ChatScreenState extends State<ChatScreen> {
       if (contentType.contains('audio/')) {
         debugPrint("STEP 5 → RESPONSE RECEIVED");
         await _handleAudioResponse(rawBytes);
-        _addMessage('assistant', 'Audio response received', triggerTts: false);
         return;
       }
 
-      _addMessage('assistant', 'Unexpected response type: $contentType');
+      _addMessage(
+        ChatSender.assistant,
+        'Unexpected response type: $contentType',
+      );
     } catch (e, stackTrace) {
       debugPrint('ERROR -> $e $stackTrace');
-      _addMessage('assistant', 'Something went wrong.', triggerTts: false);
+      _addMessage(ChatSender.assistant, 'Something went wrong.',
+          triggerTts: false);
     } finally {
       if (mounted) {
         setState(() => _isLoading = false);
@@ -608,231 +672,606 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _handleAudioResponse(Uint8List bytes) async {
-    final tempDir = await getTemporaryDirectory();
-    final file = File(
-      '${tempDir.path}/viora_${DateTime.now().millisecondsSinceEpoch}.mp3',
+    final audioPath = await _saveAudioBytes(bytes, extension: 'wav');
+    final index = _addMessage(
+      ChatSender.assistant,
+      'Voice message',
+      triggerTts: false,
+      isAudio: true,
+      localCachedPath: audioPath,
     );
+    await _playOrPauseMessage(messages[index], restart: true);
+  }
 
-    await file.writeAsBytes(bytes, flush: true);
-    await _audioPlayer.stop();
-    await _audioPlayer.play(DeviceFileSource(file.path));
-    _currentAudioPath = file.path;
-    _isAudioPaused = false;
+  Future<void> _playOrPauseMessage(
+    ChatMessage message, {
+    bool restart = false,
+  }) async {
+    final token = _authToken ?? widget.authToken ?? '';
+    try {
+      final prepared = await _audioPlaybackService.prepareIfNeeded(
+        message: message,
+        authToken: token,
+      );
+      final updated = prepared.cachedPath != null
+          ? message.copyWith(localCachedPath: prepared.cachedPath)
+          : message;
+      _syncMessage(updated);
+
+      if (restart) {
+        await _audioPlaybackService.replay(
+          message: updated,
+          authToken: token,
+          prepared: prepared,
+        );
+      } else {
+        await _audioPlaybackService.playOrPause(
+          message: updated,
+          authToken: token,
+          prepared: prepared,
+        );
+      }
+      _recordPlayback(updated);
+    } catch (_) {
+      // Errors are handled in the audio service with announcements.
+    }
+  }
+
+  Future<void> _loadChatAudioHistory({bool force = false}) async {
+    final token = _authToken ?? widget.authToken;
+    if ((token ?? '').isEmpty || (_chatId ?? '').isEmpty) return;
+    if (_isChatAudioLoading) return;
+    if (!force && _hasLoadedChatAudio && _lastLoadedChatId == _chatId) {
+      return;
+    }
+
+    _isChatAudioLoading = true;
+    try {
+      final refs = await _chatApiService.fetchChatAudioReferences(
+        authToken: token!,
+        chatId: _chatId!,
+      );
+      for (final ref in refs) {
+        final streamUrl = _chatApiService.resolveAudioStreamUrl(ref);
+        _attachAudioReference(ref.messageId, streamUrl);
+      }
+      debugPrint('AUDIO HISTORY -> loaded ${refs.length} items');
+    } catch (e, stackTrace) {
+      debugPrint('AUDIO HISTORY ERROR -> $e $stackTrace');
+    } finally {
+      _isChatAudioLoading = false;
+      _hasLoadedChatAudio = true;
+      _lastLoadedChatId = _chatId;
+    }
+  }
+
+  void _attachAudioReference(String messageId, String audioUrl) {
+    final index = messages.indexWhere((m) => m.messageId == messageId);
+    if (index >= 0) {
+      final updated = messages[index].copyWith(
+        isAudio: true,
+        audioUrl: audioUrl,
+      );
+      _updateMessageAt(index, updated);
+      return;
+    }
+
+    _addMessage(
+      ChatSender.assistant,
+      'Voice message',
+      triggerTts: false,
+      messageId: messageId,
+      isAudio: true,
+      audioUrl: audioUrl,
+    );
+  }
+
+  String _formatDuration(Duration duration) {
+    if (duration == Duration.zero) return 'duration unknown';
+    final totalSeconds = duration.inSeconds;
+    final minutes = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final seconds = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  Future<void> _speak(String text) async {
+    await _voiceService.speak(text);
+  }
+
+  Future<void> _announceNoAudio() async {
+    await _speak('مفيش صوت يتعاد حالياً');
+  }
+
+  void _recordPlayback(ChatMessage message) {
+    final key = message.messageId ?? message.localId;
+    if (_playbackHistory.isEmpty || _playbackHistory.last != key) {
+      _playbackHistory.add(key);
+    }
+    _playbackHistoryIndex = _playbackHistory.length - 1;
+  }
+
+  ChatMessage? _findMessageByKey(String key) {
+    for (final message in messages) {
+      final messageKey = message.messageId ?? message.localId;
+      if (messageKey == key) return message;
+    }
+    return null;
+  }
+
+  bool _isAudioMessage(ChatMessage message) {
+    return message.isAudio ||
+        (message.audioUrl ?? '').isNotEmpty ||
+        (message.localCachedPath ?? '').isNotEmpty;
+  }
+
+  ChatMessage? _latestAssistantAudioMessage() {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      final message = messages[i];
+      if (message.sender == ChatSender.assistant && _isAudioMessage(message)) {
+        return message;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _playLatestAssistantAudio() async {
+    final message = _latestAssistantAudioMessage();
+    if (message == null) {
+      await _announceNoAudio();
+      return;
+    }
+    debugPrint('GESTURE ACTION -> play latest assistant audio');
+    await _playOrPauseMessage(message, restart: true);
+    _recordPlayback(message);
+  }
+
+  Future<void> _playPreviousAudio() async {
+    if (_playbackHistoryIndex <= 0) {
+      await _speak('مفيش تسجيل أقدم');
+      return;
+    }
+    _playbackHistoryIndex -= 1;
+    final key = _playbackHistory[_playbackHistoryIndex];
+    final message = _findMessageByKey(key);
+    if (message == null) {
+      await _speak('مفيش تسجيل أقدم');
+      return;
+    }
+    debugPrint('GESTURE ACTION -> replay previous audio');
+    await _playOrPauseMessage(message, restart: true);
+  }
+
+  Future<void> _togglePlayback() async {
+    if (!_audioPlaybackService.hasActivePlayback) {
+      await _announceNoAudio();
+      return;
+    }
+    final isPlaying = await _audioPlaybackService.toggleActivePlayback(
+      announce: false,
+    );
+    await HapticFeedback.lightImpact();
+    await _speak(isPlaying ? 'تم الاستكمال' : 'تم الإيقاف');
+  }
+
+  Future<void> _stopAllAudio() async {
+    await _audioPlaybackService.stopAll(announce: false);
+    await HapticFeedback.mediumImpact();
+    await _speak('تم إيقاف الصوت');
+  }
+
+  void _handleSingleTap() {
+    debugPrint('GESTURE ACTION -> single tap');
+    if (_isDrawerOpen) {
+      _announceFocusedChat();
+      return;
+    }
+    _playLatestAssistantAudio();
+  }
+
+  void _handleDoubleTap() {
+    debugPrint('GESTURE ACTION -> double tap');
+    if (_isDrawerOpen) {
+      _openFocusedChat();
+      return;
+    }
+    if (_audioPlaybackService.hasActivePlayback) {
+      _togglePlayback();
+      return;
+    }
+    _playLatestAssistantAudio();
+    _speak('تم تشغيل الصوت');
+  }
+
+  void _handleTripleTap() {
+    debugPrint('GESTURE ACTION -> triple tap');
+    _playPreviousAudio();
+  }
+
+  void _handleLongPress() {
+    debugPrint('GESTURE ACTION -> long press');
+    _stopAllAudio();
+  }
+
+  void _handleSwipeRight() {
+    debugPrint('GESTURE ACTION -> open drawer');
+    if (_isDrawerOpen) return;
+    _scaffoldKey.currentState?.openDrawer();
+    HapticFeedback.mediumImpact();
+    _speak('تم فتح قائمة المحادثات');
+  }
+
+  void _handleSwipeUp() {
+    debugPrint('GESTURE ACTION -> swipe up');
+    if (_isDrawerOpen) {
+      _moveChatFocus(1);
+      return;
+    }
+    _adjustSpeed(0.1);
+  }
+
+  void _handleSwipeDown() {
+    debugPrint('GESTURE ACTION -> swipe down');
+    if (_isDrawerOpen) {
+      _moveChatFocus(-1);
+      return;
+    }
+    _adjustSpeed(-0.1);
+  }
+
+  Future<void> _adjustSpeed(double delta) async {
+    final next = await _audioPlaybackService.adjustActiveSpeed(
+      delta,
+      announce: false,
+    );
+    if (next == null) {
+      await _announceNoAudio();
+      return;
+    }
+    await HapticFeedback.lightImpact();
+    await _speak('سرعة التشغيل ${next.toStringAsFixed(1)}');
+  }
+
+  void _onDrawerChanged(bool isOpen) {
+    setState(() => _isDrawerOpen = isOpen);
+    debugPrint('DRAWER -> ${isOpen ? 'opened' : 'closed'}');
+    if (isOpen) {
+      _focusChat(0, announce: true);
+    }
+  }
+
+  void _moveChatFocus(int delta) {
+    if (_chatHistory.isEmpty) {
+      _speak('لا توجد محادثات');
+      return;
+    }
+    final nextIndex = (_focusedChatIndex + delta).clamp(0, _chatHistory.length - 1);
+    _focusChat(nextIndex, announce: true);
+  }
+
+  void _focusChat(int index, {required bool announce}) {
+    if (_chatHistory.isEmpty) return;
+    setState(() => _focusedChatIndex = index);
+    if (announce) {
+      _announceFocusedChat();
+    }
+  }
+
+  void _announceFocusedChat() {
+    if (_chatHistory.isEmpty) {
+      _speak('لا توجد محادثات');
+      return;
+    }
+    final chat = _chatHistory[_focusedChatIndex];
+    final label = chat.title.isNotEmpty ? chat.title : 'رقم ${chat.id}';
+    _speak('شات $label');
+  }
+
+  Future<void> _openFocusedChat() async {
+    if (_chatHistory.isEmpty) {
+      await _speak('لا توجد محادثات');
+      return;
+    }
+    final chat = _chatHistory[_focusedChatIndex];
+    setState(() => _chatId = chat.id);
+    if (_isDrawerOpen && Navigator.of(context).canPop()) {
+      Navigator.of(context).pop();
+    }
+    await _loadChatAudioHistory(force: true);
+    await _speak('تم فتح المحادثة');
+    await Future.delayed(const Duration(milliseconds: 300));
+    await _playLatestAssistantAudio();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      drawer: Drawer(
-        child: SafeArea(
-          child: ListView(
-            padding: EdgeInsets.zero,
-            children: [
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  'Previous Chats',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: _gestureController.handleTap,
+      onLongPress: _gestureController.handleLongPress,
+      onHorizontalDragEnd: _gestureController.handleHorizontalDragEnd,
+      onVerticalDragEnd: _gestureController.handleVerticalDragEnd,
+      child: Scaffold(
+        key: _scaffoldKey,
+        backgroundColor: Colors.white,
+        onDrawerChanged: _onDrawerChanged,
+        drawer: Drawer(
+          child: SafeArea(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(
+                    'Previous Chats',
+                    style: TextStyle(
+                      fontSize: 22,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
-              ),
-              ..._chatHistory.map(
-                (chat) => ListTile(
-                  leading: const Icon(Icons.chat_bubble_outline),
-                  title: Text(chat.title.isNotEmpty ? chat.title : 'Chat ${chat.id}'),
-                  onTap: () {
-                    setState(() => _chatId = chat.id);
-                    Navigator.pop(context);
+                ..._chatHistory.asMap().entries.map(
+                  (entry) {
+                    final index = entry.key;
+                    final chat = entry.value;
+                    final title = chat.title.isNotEmpty
+                        ? chat.title
+                        : 'Chat ${chat.id}';
+                    return GestureDetector(
+                      onDoubleTap: () {
+                        setState(() {
+                          _focusedChatIndex = index;
+                          _chatId = chat.id;
+                        });
+                        _openFocusedChat();
+                      },
+                      child: ListTile(
+                        leading: const Icon(Icons.chat_bubble_outline),
+                        title: Text(title),
+                        selected: index == _focusedChatIndex,
+                        selectedTileColor: Colors.black12,
+                        onTap: () {
+                          setState(() => _focusedChatIndex = index);
+                          _announceFocusedChat();
+                        },
+                      ),
+                    );
                   },
+                ),
+              ],
+            ),
+          ),
+        ),
+        appBar: AppBar(
+          elevation: 1,
+          backgroundColor: Colors.white,
+          foregroundColor: Colors.black,
+          leading: Builder(
+            builder: (context) => IconButton(
+              icon: const Icon(Icons.menu),
+              onPressed: () {
+                _refreshChatHistory();
+                Scaffold.of(context).openDrawer();
+              },
+            ),
+          ),
+          title: const Text(
+            'CHAT',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          centerTitle: false,
+        ),
+        body: Semantics(
+          label: 'Voice chat controller',
+          hint: 'Use gestures to control playback and chat navigation',
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.all(16),
+                  itemCount: messages.length,
+                  itemBuilder: (context, index) {
+                    final message = messages[index];
+                    final isAssistant = message.sender == ChatSender.assistant;
+                    final messageKey = message.messageId ?? message.localId;
+                    final showAudio = message.isAudio ||
+                        (message.audioUrl ?? '').isNotEmpty ||
+                        (message.localCachedPath ?? '').isNotEmpty;
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isAssistant ? 'ASSISTANT' : 'YOU',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 1.2,
+                            color: Colors.black54,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        if (message.text.isNotEmpty)
+                          Semantics(
+                            label:
+                                '${isAssistant ? 'Assistant' : 'User'} message: ${message.text}',
+                            child: Container(
+                              constraints: BoxConstraints(
+                                maxWidth:
+                                    MediaQuery.of(context).size.width * 0.85,
+                              ),
+                              padding: const EdgeInsets.all(16),
+                              decoration: BoxDecoration(
+                                border: Border.all(color: Colors.grey.shade300),
+                                borderRadius: BorderRadius.circular(8),
+                                color: Colors.white,
+                              ),
+                              child: Text(
+                                message.text,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.35,
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (showAudio)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: ValueListenableBuilder<AudioPlaybackState>(
+                              valueListenable:
+                                  _audioPlaybackService.watch(messageKey),
+                              builder: (context, state, _) {
+                                final durationLabel = _formatDuration(state.duration);
+                                final semanticsLabel =
+                                    'Voice message, $durationLabel';
+                                final hintCore = state.isPlaying
+                                    ? 'Double tap to pause'
+                                    : 'Double tap to play';
+                                final hint = state.hasError
+                                    ? 'Double tap to retry. Long press to replay. Swipe left or right to seek. Swipe up or down to change speed. Two-finger double tap to stop.'
+                                    : '$hintCore. Long press to replay. Swipe left or right to seek. Swipe up or down to change speed. Two-finger double tap to stop.';
+
+                                return AccessibleAudioBubble(
+                                  label: message.text.isNotEmpty
+                                      ? message.text
+                                      : 'Voice message',
+                                  semanticsLabel: semanticsLabel,
+                                  semanticsHint: hint,
+                                  position: state.position,
+                                  duration: state.duration,
+                                  isPlaying: state.isPlaying,
+                                  isLoading: state.isLoading,
+                                  hasError: state.hasError,
+                                  speed: state.speed,
+                                  onSingleTap: () {
+                                    _audioPlaybackService.announceMessageInfo(
+                                      message: message,
+                                    );
+                                  },
+                                  onDoubleTap: () {
+                                    _playOrPauseMessage(message);
+                                  },
+                                  onLongPress: () {
+                                    _playOrPauseMessage(message, restart: true);
+                                  },
+                                  onStop: () {
+                                    _audioPlaybackService.stopAll();
+                                  },
+                                  onSeek: (offset) {
+                                    _audioPlaybackService.seekBy(
+                                      message: message,
+                                      offset: offset,
+                                    );
+                                  },
+                                  onSpeedChange: (delta) {
+                                    _audioPlaybackService.adjustSpeed(
+                                      message: message,
+                                      delta: delta,
+                                    );
+                                  },
+                                  onRetry: () {
+                                    _playOrPauseMessage(message, restart: true);
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                        const SizedBox(height: 24),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          IconButton(
+                            onPressed: _isLoading ? null : _pickDocument,
+                            icon: const Icon(Icons.attach_file),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              controller: _textController,
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => _handleSend(),
+                              decoration: const InputDecoration(
+                                hintText: 'Type your message',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _isLoading
+                              ? const SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : IconButton(
+                                  onPressed: _handleSend,
+                                  icon: const Icon(Icons.send),
+                                ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      GestureDetector(
+                        onLongPressStart: (_) {
+                          if (!_isListening) {
+                            _startRecording();
+                          }
+                        },
+                        onLongPressEnd: (_) {
+                          if (_isListening) {
+                            _stopRecordingAndSend();
+                          }
+                        },
+                        child: InkWell(
+                          onTap: _toggleListening,
+                          onDoubleTap: _restartRecording,
+                          borderRadius: BorderRadius.circular(14),
+                          child: Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              vertical: 20,
+                              horizontal: 18,
+                            ),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: Colors.black54, width: 1.5),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(_isListening ? Icons.mic : Icons.mic_none,
+                                    size: 30),
+                                const SizedBox(width: 12),
+                                Text(
+                                  _isListening ? 'LISTENING...' : 'PRESS TO SPEAK',
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0.8,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
         ),
-      ),
-      appBar: AppBar(
-        elevation: 1,
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black,
-        leading: Builder(
-          builder: (context) => IconButton(
-            icon: const Icon(Icons.menu),
-            onPressed: () {
-              _refreshChatHistory();
-              Scaffold.of(context).openDrawer();
-            },
-          ),
-        ),
-        title: const Text(
-          'CHAT',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        centerTitle: false,
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(16),
-              itemCount: messages.length,
-              itemBuilder: (context, index) {
-                final message = messages[index];
-                final isAssistant = message['sender'] == 'assistant';
-                final audioPath = message['audioPath'];
-
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      isAssistant ? 'ASSISTANT' : 'YOU',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 1.2,
-                        color: Colors.black54,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    GestureDetector(
-                      onTap: () {
-                        if (isAssistant &&
-                            audioPath != null &&
-                            audioPath.isNotEmpty) {
-                          _playAudio(audioPath);
-                        }
-                      },
-                      onDoubleTap: () {
-                        if (isAssistant &&
-                            audioPath != null &&
-                            audioPath.isNotEmpty) {
-                          _restartAudio(audioPath);
-                        }
-                      },
-                      child: Container(
-                        constraints: BoxConstraints(
-                          maxWidth: MediaQuery.of(context).size.width * 0.75,
-                        ),
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Colors.grey.shade300),
-                          borderRadius: BorderRadius.circular(8),
-                          color: Colors.white,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              message['text'] ?? '',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                                height: 1.35,
-                              ),
-                            ),
-
-                            if (message['audioPath'] != null)
-                              const Padding(
-                                padding: EdgeInsets.only(top: 8),
-                                child: Icon(Icons.play_circle_fill),
-                              ),
-                          ],
-                        ),                      ),
-                    ),
-                    const SizedBox(height: 24),
-                  ],
-                );
-              },
-            ),
-          ),
-          SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.all(12),                child: Column(
-                children: [
-                  Row(
-                    children: [
-                      IconButton(
-                        onPressed: _isLoading ? null : _pickDocument,
-                        icon: const Icon(Icons.attach_file),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _textController,
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _handleSend(),
-                          decoration: const InputDecoration(
-                            hintText: 'Type your message',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      _isLoading
-                          ? const SizedBox(
-                              width: 24,
-                              height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : IconButton(
-                              onPressed: _handleSend,
-                              icon: const Icon(Icons.send),
-                            ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  GestureDetector(
-                    onLongPressStart: (_) {
-                      if (!_isListening) {
-                        _startRecording();
-                      }
-                    },
-                    onLongPressEnd: (_) {
-                      if (_isListening) {
-                        _stopRecordingAndSend();
-                      }
-                    },
-                    child: InkWell(
-                      onTap: _toggleListening,
-                      onDoubleTap: _restartRecording,
-                      borderRadius: BorderRadius.circular(14),
-                      child: Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.symmetric(
-                          vertical: 20,
-                          horizontal: 18,
-                        ),
-                        decoration: BoxDecoration(
-                          border: Border.all(color: Colors.black54, width: 1.5),
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(_isListening ? Icons.mic : Icons.mic_none,
-                                size: 30),
-                            const SizedBox(width: 12),
-                            Text(
-                              _isListening ? 'LISTENING...' : 'PRESS TO SPEAK',
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 0.8,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
