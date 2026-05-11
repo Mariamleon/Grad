@@ -12,11 +12,13 @@ import 'package:viora/theme/theme.dart';
 import 'package:viora/components/applocal.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:viora/services/file_index_repository.dart';
+import 'package:viora/services/sound_manager.dart';
 
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
+    await SoundManager.instance.initialize();
     await FileIndexRepository.instance.initialize();
   } catch (_) {
     // Continue app launch even if indexing fails.

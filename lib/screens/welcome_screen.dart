@@ -7,6 +7,9 @@ import 'package:viora/screens/login_screen.dart';
 import 'package:viora/screens/signup_screen.dart';
 import 'package:viora/widgets/custom_scaffold.dart';
 
+import '../services/page_sound_controller.dart';
+import '../services/sound_manager.dart';
+
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
@@ -14,7 +17,12 @@ class WelcomeScreen extends StatefulWidget {
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
 
-class _WelcomeScreenState extends State<WelcomeScreen> {
+class _WelcomeScreenState extends State<WelcomeScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => null; // We'll manage sounds manually to ensure one-time play and specific timing
+  @override
+  bool get playAmbientOnInit => false;
+
   final FlutterTts flutterTts = FlutterTts();
   int tapCount = 0;
 
@@ -43,9 +51,8 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
     hasSpokenWelcome = true;
 
-    await flutterTts.speak(
-      "Welcome to Viora!. Tap once to sign up. Double tap to log in.",
-    );
+    // Use SoundManager instead of flutterTts
+    await SoundManager.instance.play(AppSound.welcome);
 
     if (!_reminderEnabled) return;
 
@@ -60,9 +67,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       const Duration(seconds: 15),
           (timer) async {
         if (!mounted || !_reminderEnabled) return;
-        await flutterTts.speak(
-          "Reminder. Tap once to sign up. Double tap to log in.",
-        );
+        await SoundManager.instance.play(AppSound.reminder);
       },
     );
   }
@@ -86,14 +91,14 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
       if (!mounted) return;
 
       if (tapCount == 1) {
-        await flutterTts.stop();
+        // await flutterTts.stop(); // No longer needed for Welcome sound
         _stopReminder();
         Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const SignUpUser()),
         );
       } else if (tapCount == 2) {
-        await flutterTts.stop();
+        // await flutterTts.stop();
         _stopReminder();
         Navigator.push(
           context,
@@ -235,6 +240,9 @@ import 'package:viora/screens/login_screen.dart';
 import 'package:viora/screens/signup_screen.dart';
 import 'package:viora/widgets/custom_scaffold.dart';
 
+import '../services/page_sound_controller.dart';
+import '../services/sound_manager.dart';
+
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
@@ -242,7 +250,12 @@ class WelcomeScreen extends StatefulWidget {
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
 
-class _WelcomeScreenState extends State<WelcomeScreen> {
+class _WelcomeScreenState extends State<WelcomeScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => null; // We'll manage sounds manually to ensure one-time play and specific timing
+  @override
+  bool get playAmbientOnInit => false;
+
   final FlutterTts flutterTts = FlutterTts();
   int tapCount = 0;
 
@@ -456,6 +469,9 @@ import 'package:viora/screens/login_screen.dart';
 import 'package:viora/screens/signup_screen.dart';
 import 'package:viora/widgets/custom_scaffold.dart';
 
+import '../services/page_sound_controller.dart';
+import '../services/sound_manager.dart';
+
 class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
@@ -463,7 +479,12 @@ class WelcomeScreen extends StatefulWidget {
   State<WelcomeScreen> createState() => _WelcomeScreenState();
 }
 
-class _WelcomeScreenState extends State<WelcomeScreen> {
+class _WelcomeScreenState extends State<WelcomeScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => null; // We'll manage sounds manually to ensure one-time play and specific timing
+  @override
+  bool get playAmbientOnInit => false;
+
   final FlutterTts flutterTts = FlutterTts();
   int tapCount = 0;
 

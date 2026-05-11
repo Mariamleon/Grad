@@ -17,6 +17,9 @@ import 'package:viora/services/chat_api_service.dart';
 import 'package:viora/services/global_gesture_controller.dart';
 import 'package:viora/services/voice_service.dart';
 import 'package:viora/widgets/accessible_audio_bubble.dart';
+import 'package:viora/services/page_sound_controller.dart';
+import 'package:viora/services/sound_manager.dart';
+import 'package:viora/services/voice_assistant_audio_handler.dart';
 
 class ChatScreen extends StatefulWidget {
   final String intent;
@@ -38,7 +41,10 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => AppSound.homeAmbient;
+
   final List<ChatMessage> messages = [];
   final List<ChatSummary> _chatHistory = [];
 
@@ -49,6 +55,9 @@ class _ChatScreenState extends State<ChatScreen> {
   final ChatApiService _chatApiService = ChatApiService();
   final AudioPlaybackService _audioPlaybackService =
       AudioPlaybackService.instance;
+
+  final VoiceAssistantAudioHandler _assistantAudio =
+      VoiceAssistantAudioHandler.instance;
 
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final VoiceService _voiceService = VoiceService();
@@ -378,6 +387,8 @@ class _ChatScreenState extends State<ChatScreen> {
       path: audioPath,
     );
 
+    await _assistantAudio.onListeningStarted();
+
     debugPrint('RECORD START');
     setState(() {
       _isListening = true;
@@ -392,6 +403,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _stopRecordingAndSend() async {
+    await _assistantAudio.onListeningStopped();
     final audioPath = await _recorder.stop();
     setState(() {
       _isListening = false;
@@ -524,22 +536,12 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     setState(() => _isLoading = true);
+    await _assistantAudio.onThinkingStarted();
 
     try {
       final audioFile = File(audioPath);
-      if (!await audioFile.exists()) {
-        debugPrint('ERROR -> Audio file not found before upload');
-        _addMessage(ChatSender.assistant, 'No audio captured. Please try again.');
-        return;
-      }
-      final audioSize = await audioFile.length();
-      if (audioSize == 0) {
-        debugPrint('ERROR -> Audio file is empty before upload');
-        _addMessage(ChatSender.assistant, 'No audio captured. Please try again.');
-        return;
-      }
-
       final fileName = audioPath.split(Platform.pathSeparator).last;
+      final audioSize = await audioFile.length();
       final chatIdInt = _tryParseInt(_chatId);
       final formData = FormData.fromMap({
         'Intent': _intent,
@@ -556,12 +558,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
       final headers = <String, dynamic>{
         'Accept': 'application/json, audio/mpeg, audio/wav',
+        'Authorization': 'Bearer $token',
       };
-      headers['Authorization'] = 'Bearer $token';
-
-      debugPrint('SENDING REQUEST TO: $_transcribeUrl');
-      debugPrint('FIELDS: ${formData.fields}');
-      debugPrint('AUDIO FILE -> $fileName ($audioSize bytes)');
 
       final response = await _dio.post(
         _transcribeUrl,
@@ -573,10 +571,10 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
 
-      debugPrint('STATUS -> ${response.statusCode}');
-
       if (response.statusCode! >= 500) {
         debugPrint("STOP → API error");
+        await _assistantAudio.onReset();
+        await SoundManager.instance.play(AppSound.error);
         _addMessage(ChatSender.assistant, 'Server error. Please try again later.',
             triggerTts: false);
         return;
@@ -584,6 +582,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (response.statusCode != 200) {
         debugPrint("STOP → Transcribe failed");
+        await _assistantAudio.onReset();
+        await SoundManager.instance.play(AppSound.error);
         _addMessage(ChatSender.assistant, 'Transcription failed.',
             triggerTts: false);
         return;
@@ -596,6 +596,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (rawBytes.isEmpty) {
         debugPrint("STOP → Invalid response from backend");
+        await _assistantAudio.onReset();
         _addMessage(
           ChatSender.assistant,
           'No response received. Please try again.',
@@ -605,25 +606,15 @@ class _ChatScreenState extends State<ChatScreen> {
 
       if (contentType.contains('application/json')) {
         final jsonText = utf8.decode(rawBytes);
-
-        if (jsonText.trim().isEmpty) {
-          debugPrint('RESPONSE EMPTY');
-          _addMessage(ChatSender.assistant, 'No response received.');
-          return;
-        }
-
         final jsonData = jsonDecode(jsonText) as Map<String, dynamic>;
-        debugPrint('RESPONSE JSON → $jsonData');
-
         final responseText =
             jsonData['message']?.toString() ?? jsonData['text']?.toString();
-
         final audioUrl = jsonData['audioUrl']?.toString();
         final messageId = jsonData['messageId']?.toString() ??
             jsonData['id']?.toString();
+        final intent = jsonData['intent']?.toString();
 
-        // STEP 3 → INTENT (JUST LOGGING, NOT USED FOR ROUTING)
-        debugPrint("STEP 3 → INTENT DETECTED → ${jsonData['intent']}");
+        await _assistantAudio.onResponseReceived();
 
         if (audioUrl != null && audioUrl.isNotEmpty) {
           final index = _addMessage(
@@ -639,29 +630,25 @@ class _ChatScreenState extends State<ChatScreen> {
         }
 
         final text = responseText ?? 'Done';
-        final intent = jsonData['intent']?.toString();
-
         _addMessage(ChatSender.assistant, text);
-
-// handle intent properly
         await _handleIntent(intent, jsonData);
-        debugPrint("STEP 5 → RESPONSE RECEIVED");
-        debugPrint("STEP 6 → TTS START");
         return;
       }
 
       if (contentType.contains('audio/')) {
-        debugPrint("STEP 5 → RESPONSE RECEIVED");
+        await _assistantAudio.onResponseReceived();
         await _handleAudioResponse(rawBytes);
         return;
       }
 
+      await _assistantAudio.onReset();
       _addMessage(
         ChatSender.assistant,
         'Unexpected response type: $contentType',
       );
     } catch (e, stackTrace) {
       debugPrint('ERROR -> $e $stackTrace');
+      await _assistantAudio.onReset();
       _addMessage(ChatSender.assistant, 'Something went wrong.',
           triggerTts: false);
     } finally {

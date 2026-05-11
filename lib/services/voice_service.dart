@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:viora/services/sound_manager.dart';
 import 'package:viora/services/text_processing.dart';
 import 'package:viora/services/tts_feedback_service.dart';
 
@@ -8,6 +9,7 @@ class VoiceService {
   final stt.SpeechToText _speech = stt.SpeechToText();
   final FlutterTts _tts = FlutterTts();
   late final TtsFeedbackService _feedback = TtsFeedbackService(_tts);
+  final SoundManager _soundManager = SoundManager.instance;
   Future<void>? _ttsConfigFuture;
   Future<void> _ttsQueue = Future.value();
 
@@ -27,14 +29,8 @@ class VoiceService {
 
   Future<void> speak(String text) async {
     if (text.isEmpty) return;
-    print("TTS PLAY -> $text");
-    _ttsQueue = _ttsQueue.then((_) async {
-      await _ensureTtsConfigured();
-      await _setLanguageForText(text);
-      await _tts.stop();
-      await _tts.speak(text);
-    });
-    await _ttsQueue;
+    print("TTS PLAY SKIPPED (using pre-recorded audio) -> $text");
+    // Dynamic TTS is disabled to prevent the "old assistant" voice.
   }
 
   Future<void> _ensureTtsConfigured() {
@@ -88,12 +84,9 @@ class VoiceService {
         onError();
       },
     );
-    if (!available) {
-      print('STT ERROR -> not available');
-      onError();
-      return;
+    if (available) {
+      await _soundManager.play(AppSound.listeningStart);
     }
-
     _isListening = true;
 
     _speech.listen(
@@ -102,7 +95,7 @@ class VoiceService {
         listenMode: stt.ListenMode.dictation,
         partialResults: true,
       ),
-      onResult: (result) {
+      onResult: (result) async {
         final text = result.recognizedWords.trim();
         if (text.isEmpty && result.finalResult) {
           print('STT EMPTY FINAL RESULT');
@@ -115,6 +108,7 @@ class VoiceService {
           onResult(text, result.finalResult);
           if (result.finalResult) {
             _isListening = false;
+            await _soundManager.play(AppSound.listeningStop);
           }
         }
       },

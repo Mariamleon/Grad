@@ -7,7 +7,7 @@ import 'package:viora/models/file_search_result.dart';
 import 'package:viora/services/document_api_service.dart';
 import 'package:viora/services/file_index_repository.dart';
 import 'package:viora/services/semantic_file_search_service.dart';
-import 'package:viora/services/sound_effect_service.dart';
+import 'package:viora/services/sound_manager.dart';
 import 'package:viora/services/tts_feedback_service.dart';
 import 'package:viora/services/voice_service.dart';
 
@@ -105,7 +105,7 @@ class VoiceFileUploadController {
   final FileIndexRepository _repository;
   final FlutterTts _tts = FlutterTts();
   late final TtsFeedbackService _feedback;
-  final SoundEffectService _sfx = SoundEffectService.instance;
+  final SoundManager _sfx = SoundManager.instance;
 
   // Callback
   final OnFileSelected onFileSelected;
@@ -420,7 +420,7 @@ class VoiceFileUploadController {
     debugPrint('VOICE UPLOAD -> uploading: ${result.entry.originalName}');
 
     // Play file-processing sound effect.
-    await _sfx.playFileProcess();
+    await _sfx.play(AppSound.fileProcess);
 
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -438,7 +438,7 @@ class VoiceFileUploadController {
 
       if (documentId == null) {
         debugPrint('VOICE UPLOAD -> upload failed (null documentId)');
-        await _sfx.playUploadError();
+        await _sfx.play(AppSound.uploadError);
         _emit(state.value.copyWith(
           phase: VoiceUploadPhase.error,
           errorMessage: 'Upload failed',
@@ -454,7 +454,7 @@ class VoiceFileUploadController {
       debugPrint('VOICE UPLOAD -> upload complete, documentId: $documentId');
 
       // Play upload-success sound effect.
-      await _sfx.playUploadSuccess();
+      await _sfx.play(AppSound.uploadSuccess);
 
       // Update last-opened timestamp.
       if (result.entry.id != null) {
@@ -477,7 +477,7 @@ class VoiceFileUploadController {
     } catch (e) {
       debugPrint('VOICE UPLOAD -> upload error: $e');
       if (_disposed) return;
-      await _sfx.playUploadError();
+      await _sfx.play(AppSound.uploadError);
       _emit(state.value.copyWith(
         phase: VoiceUploadPhase.error,
         errorMessage: e.toString(),

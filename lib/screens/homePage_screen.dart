@@ -4,6 +4,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:viora/services/account_service.dart';
 
+import 'package:viora/services/page_sound_controller.dart';
+import 'package:viora/services/sound_manager.dart';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -11,7 +14,10 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => AppSound.homeAmbient;
+
   final FlutterTts tts = FlutterTts();
   final AccountService accountService = AccountService();
 
@@ -89,9 +95,11 @@ class _HomeScreenState extends State<HomeScreen> {
         // 🔊 ONLY ICON IS INTERACTIVE
         GestureDetector(
           onTap: () {
+            playInteraction(AppSound.transition);
             speak(label); // touch icon → speak only
           },
           onDoubleTap: () {
+            playInteraction(AppSound.transition);
             speak("Opening $label");
             if (onNavigate != null) onNavigate();
           },
@@ -543,6 +551,9 @@ class _HomeScreenState extends State<HomeScreen> {
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/components/applocal.dart';
 
+import 'package:viora/services/page_sound_controller.dart';
+import 'package:viora/services/sound_manager.dart';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -550,7 +561,10 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => AppSound.homeAmbient;
+
   final FlutterTts tts = FlutterTts();
 
   @override
@@ -694,6 +708,9 @@ class _HomeScreenState extends State<HomeScreen> {
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/components/applocal.dart';
 
+import 'package:viora/services/page_sound_controller.dart';
+import 'package:viora/services/sound_manager.dart';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -701,7 +718,10 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => AppSound.homeAmbient;
+
   final FlutterTts tts = FlutterTts();
 
   @override
@@ -843,6 +863,9 @@ class _HomeScreenState extends State<HomeScreen> {
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:viora/components/applocal.dart';
 
+import 'package:viora/services/page_sound_controller.dart';
+import 'package:viora/services/sound_manager.dart';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -850,7 +873,10 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with PageSoundController {
+  @override
+  AppSound? get ambientSound => AppSound.homeAmbient;
+
   final FlutterTts tts = FlutterTts();
 
   @override
