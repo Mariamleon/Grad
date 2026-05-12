@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+
 import 'package:viora/components/applocal.dart';
-import 'package:viora/screens/login_screen.dart';
 import 'package:viora/screens/reset_password.dart';
 import 'package:viora/screens/welcome_screen.dart';
 
@@ -11,33 +14,30 @@ class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 
   @override
-  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+  State<ForgotPasswordScreen> createState() =>
+      _ForgotPasswordScreenState();
 }
 
-class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
+class _ForgotPasswordScreenState
+    extends State<ForgotPasswordScreen> {
   final FlutterTts tts = FlutterTts();
   final _formKey = GlobalKey<FormState>();
 
-  final TextEditingController usernameController = TextEditingController();
-  final TextEditingController motherNameController = TextEditingController();
-  final TextEditingController birthCityController = TextEditingController();
-
-  final FocusNode usernameFocus = FocusNode();
-  final FocusNode motherFocus = FocusNode();
-  final FocusNode cityFocus = FocusNode();
-
-  String currentFieldName = "";
-
   late stt.SpeechToText _speech;
+
+  final TextEditingController usernameController =
+  TextEditingController();
+
+  final TextEditingController motherNameController =
+  TextEditingController();
+
+  final TextEditingController birthCityController =
+  TextEditingController();
+
   bool _isListening = false;
-  bool _autoNavigated = false;
+  bool _isLoading = false;
 
-  int tapCount = 0;
-  DateTime lastTapTime = DateTime.now();
-
-  static const double _minSttConfidence = 0.20;
-  static const int _maxSttRetries = 1;
-  int _sttRetryCount = 0;
+  static const String baseUrl = 'http://192.168.1.9:5000';
 
   @override
   void initState() {
@@ -46,10 +46,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await tts.speak(
-        "Forgot password page. "
-            "Tap any field to start speaking. "
-            "Long press anywhere to stop recording. "
-            "Triple tap to return to welcome page.",
+        "Forgot password page. Fill in your details or use voice input.",
       );
     });
   }
@@ -59,385 +56,209 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     tts.stop();
     _speech.stop();
 
-    usernameFocus.dispose();
-    motherFocus.dispose();
-    cityFocus.dispose();
+    usernameController.dispose();
+    motherNameController.dispose();
+    birthCityController.dispose();
 
     super.dispose();
   }
 
-  // 🎤 Start listening (same as SignUp)
-  Future<void> _listenToField(
-      TextEditingController controller, String fieldName, {required bool isEmailField}) async {
-    if (_isListening) return;
-    _sttRetryCount = 0;
-    await _startListening(controller, fieldName, isEmailField, announce: true);
-  }
+  // =========================
+  // 🎤 VOICE INPUT (LIKE LOGIN)
+  // =========================
+  Future<void> _listen(TextEditingController controller) async {
+    bool available = await _speech.initialize();
 
-  String _resolveLocaleId() {
-    final locale = Localizations.localeOf(context);
-    return locale.toLanguageTag();
-  }
-
-  String _normalizeSpaces(String text) {
-    if (text.isEmpty) return text;
-    final buffer = StringBuffer();
-    var lastWasSpace = false;
-    for (var i = 0; i < text.length; i++) {
-      final ch = text[i];
-      if (ch == ' ') {
-        if (!lastWasSpace) {
-          buffer.write(' ');
-          lastWasSpace = true;
-        }
-      } else {
-        buffer.write(ch);
-        lastWasSpace = false;
-      }
-    }
-    var normalized = buffer.toString();
-    if (normalized.startsWith(' ')) {
-      normalized = normalized.substring(1);
-    }
-    if (normalized.endsWith(' ')) {
-      normalized = normalized.substring(0, normalized.length - 1);
-    }
-    return normalized;
-  }
-
-  String _applyWordSymbolMapping(String text) {
-    final words = text.split(' ');
-    for (var i = 0; i < words.length; i++) {
-      final word = words[i];
-      if (word == 'at') {
-        words[i] = '@';
-      } else if (word == 'dot') {
-        words[i] = '.';
-      } else if (word == 'underscore') {
-        words[i] = '_';
-      } else if (word == 'dash' || word == 'hyphen') {
-        words[i] = '-';
-      } else if (word == 'plus') {
-        words[i] = '+';
-      } else if (word == 'space') {
-        words[i] = ' ';
-      }
-    }
-    return words.join(' ');
-  }
-
-  String _compactSymbolSpacing(String text) {
-    const symbols = ['@', '.', '_', '-', '+'];
-    var compacted = text;
-    for (final symbol in symbols) {
-      compacted = compacted.replaceAll(' $symbol ', symbol);
-      compacted = compacted.replaceAll(' $symbol', symbol);
-      compacted = compacted.replaceAll('$symbol ', symbol);
-    }
-    return compacted;
-  }
-
-  String _processSttText({
-    required String rawText,
-    required bool isEmailField,
-  }) {
-    print("RAW STT -> $rawText");
-
-    final lower = isEmailField ? rawText.toLowerCase() : rawText;
-    final mapped = _applyWordSymbolMapping(lower);
-    print("MAPPED TEXT -> $mapped");
-
-    final compacted = _compactSymbolSpacing(mapped);
-    final finalText = isEmailField
-        ? compacted.replaceAll(' ', '')
-        : _normalizeSpaces(compacted);
-
-    print("FINAL TEXT -> $finalText");
-    return finalText;
-  }
-
-  Future<void> _startListening(
-    TextEditingController controller,
-    String fieldName,
-    bool isEmailField, {
-    required bool announce,
-  }) async {
-    print("Listening...");
-    bool available = await _speech.initialize(
-      onStatus: (status) => print("STT STATUS -> $status"),
-      onError: (error) {
-        print("STT ERROR -> $error");
-        if (mounted) {
-          setState(() => _isListening = false);
-        }
-      },
-    );
-    if (!available) {
-      print("STT ERROR -> not available");
-      await tts.speak("Speech recognition not available");
-      return;
-    }
-
-    currentFieldName = fieldName;
+    if (!available) return;
 
     setState(() => _isListening = true);
-    if (announce) {
-      await tts.speak(
-          "$fieldName field. You may speak or type your answer."
-      );
-      await tts.speak("Long press anywhere to stop recording.");
-    }
 
     _speech.listen(
       listenMode: stt.ListenMode.dictation,
-      localeId: _resolveLocaleId(),
-      partialResults: true,
-      onResult: (result) async {
-        final rawText = result.recognizedWords;
-        if (rawText.trim().isEmpty) {
-          if (result.finalResult) {
-            print("STT EMPTY RESULT");
-            await _retryListening(controller, fieldName, isEmailField);
-          }
-          return;
-        }
-
-        if (!result.finalResult) {
-          print("PARTIAL STT -> $rawText");
-        }
-
-        final processed = _processSttText(
-          rawText: rawText,
-          isEmailField: isEmailField,
-        );
-
-        if (result.finalResult) {
-          print("FINAL STT -> $processed");
-        }
-
-        if (!result.finalResult || processed.isNotEmpty) {
-          setState(() {
-            controller.text = processed;
-          });
-        }
-
-        if (result.finalResult) {
-          final confidence = result.confidence;
-          if (confidence < _minSttConfidence) {
-            print("STT ERROR -> low confidence ($confidence)");
-            await _retryListening(controller, fieldName, isEmailField);
-            return;
-          }
-          setState(() => _isListening = false);
-          _checkAutoNavigate();
-        }
+      onResult: (result) {
+        setState(() {
+          controller.text = result.recognizedWords;
+        });
       },
     );
   }
 
-  Future<void> _retryListening(
-    TextEditingController controller,
-    String fieldName,
-    bool isEmailField,
-  ) async {
-    if (_sttRetryCount >= _maxSttRetries) {
-      setState(() => _isListening = false);
+  Future<void> _stopListening() async {
+    await _speech.stop();
+    setState(() => _isListening = false);
+  }
+
+  // =========================
+  // 🔐 VERIFY IDENTITY (FIXED)
+  // =========================
+  Future<void> _verifyIdentity() async {
+    if (_isLoading) return;
+
+    if (usernameController.text.isEmpty ||
+        motherNameController.text.isEmpty ||
+        birthCityController.text.isEmpty) {
+      await tts.speak("Please fill all fields");
       return;
     }
-    _sttRetryCount++;
-    await _speech.stop();
-    setState(() => _isListening = false);
-    await Future.delayed(const Duration(milliseconds: 300));
-    await _startListening(controller, fieldName, isEmailField, announce: false);
-  }
 
-  // ⛔ Stop listening
-  Future<void> _stopListening() async {
-    if (!_isListening) return;
-    await _speech.stop();
-    setState(() => _isListening = false);
-    //await tts.speak("Input recorded");
-    await tts.speak("$currentFieldName recorded");
-  }
+    setState(() => _isLoading = true);
 
-  // ✅ Auto navigation (SAME LOGIC AS SIGNUP)
-  void _checkAutoNavigate() {
-    if (_autoNavigated) return;
+    try {
+      final body = {
+        "email": usernameController.text.trim(),
+        "motherName": motherNameController.text.trim(),
+        "cityOfBirth": birthCityController.text.trim(),
+      };
 
-    if (usernameController.text.isNotEmpty &&
-        motherNameController.text.isNotEmpty &&
-        birthCityController.text.isNotEmpty) {
-      _autoNavigated = true;
+      final response = await http.post(
+        Uri.parse('$baseUrl/api/Account/verify-account'),
+        headers: {"Content-Type": "application/json"},
+        body: jsonEncode(body),
+      );
 
-      Future.delayed(const Duration(milliseconds: 600), () async {
-        await tts.speak("All information received. Verification successful.");
+      setState(() => _isLoading = false);
+
+      final data = jsonDecode(response.body);
+
+      if (response.statusCode == 200) {
+        // ✅ FIX: backend returns token
+        final String token = data['token'] ?? "";
+
+        if (token.isEmpty) {
+          await tts.speak("Verification failed: empty token");
+          return;
+        }
+
+        await tts.speak("Identity verified");
+
+        if (!mounted) return;
 
         Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => ResetPasswordScreen(
-              username: usernameController.text,
+              username: usernameController.text.trim(),
+              token: token,
             ),
           ),
         );
-      });
-    }
-  }
+      } else {
+        await tts.speak("Verification failed");
 
-  // 👆 Triple tap → Welcome
-  void handleTap() {
-    DateTime now = DateTime.now();
-    if (now.difference(lastTapTime) < const Duration(milliseconds: 350)) {
-      tapCount++;
-      if (tapCount == 3) {
-        tapCount = 0;
-        _goToWelcome();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(data.toString())),
+        );
       }
-    } else {
-      tapCount = 1;
+    } catch (e) {
+      setState(() => _isLoading = false);
+      await tts.speak("Connection error");
     }
-    lastTapTime = now;
   }
 
-  void _goToWelcome() {
-    tts.stop();
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const WelcomeScreen()),
-          (_) => false,
-    );
-  }
-
-  void _goToLogin() {
-    tts.stop();
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-          (_) => false,
-    );
-  }
-
-  // 🎙️ Voice-only text field
-  Widget voiceTextField({
+  // =========================
+  // 🎨 UI FIELD (RESTORED STYLE)
+  // =========================
+  Widget field({
     required String label,
     required TextEditingController controller,
-    required FocusNode focusNode,
-    bool isEmailField = false,
   }) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.15),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.black.withOpacity(0.3), width: 1.5),
-      ),
-      child: TextFormField(
-        controller: controller,
-        focusNode: focusNode,
-        readOnly: false,
-        style: const TextStyle(color: Colors.black),
-        onTap: () async {
-          FocusScope.of(context).requestFocus(focusNode);
-          await _listenToField(controller, label, isEmailField: isEmailField);
-        },
-        validator: (value) =>
-        value == null || value.isEmpty
-            ? '${getLang(context, "please_enter")} $label'
-            : null,
-        decoration: InputDecoration(
-          labelText: label,
-          labelStyle: const TextStyle(color: Colors.black),
-          border: InputBorder.none,
-          suffixIcon: Icon(
-            _isListening ? Icons.mic : Icons.mic_none,
-            color: Colors.black,
+    return GestureDetector(
+      onTap: () => _listen(controller),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(
+          horizontal: 15,
+          vertical: 5,
+        ),
+        decoration: BoxDecoration(
+          color: Colors.white.withOpacity(0.15),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.black26),
+        ),
+        child: TextFormField(
+          controller: controller,
+          style: const TextStyle(color: Colors.black),
+          decoration: InputDecoration(
+            labelText: label,
+            border: InputBorder.none,
+            suffixIcon: Icon(
+              _isListening ? Icons.mic : Icons.mic_none,
+            ),
           ),
         ),
       ),
     );
   }
 
+  // =========================
+  // UI
+  // =========================
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
-      onTap: handleTap,
-      onLongPress: _stopListening,
-      behavior: HitTestBehavior.opaque,
+      onTap: _stopListening,
       child: Scaffold(
         backgroundColor: Colors.white,
         body: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 60),
-          child: SingleChildScrollView(
-            child: Form(
-              key: _formKey,
-              child: Column(
-                children: [
-                  Text(
-                    getLang(context, "forgot_password"),
-                    style: const TextStyle(
-                      fontSize: 36,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black,
-                    ),
-                  ),
-                  const SizedBox(height: 40),
-
-                  voiceTextField(
-                    label: getLang(context, "username"),
-                    controller: usernameController,
-                    focusNode: usernameFocus,
-                    isEmailField: true,
-                  ),
-                  const SizedBox(height: 25),
-
-                  voiceTextField(
-                    label: getLang(context, "mother_name"),
-                    controller: motherNameController,
-                    focusNode: motherFocus,
-                  ),
-                  const SizedBox(height: 25),
-
-                  voiceTextField(
-                    label: getLang(context, "city_birth"),
-                    controller: birthCityController,
-                    focusNode: cityFocus,
-                  ),
-                  const SizedBox(height: 30),
-
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.black,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        padding: EdgeInsets.zero,
-                      ),
-                      onPressed: () {
-                        if (_formKey.currentState!.validate()) {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => ResetPasswordScreen(
-                                username: usernameController.text,
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      child: Text(
-                        getLang(context, "verify_identity"),
-                        style: const TextStyle(
-                          fontSize: 18,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+          padding: const EdgeInsets.symmetric(
+            horizontal: 40,
+            vertical: 60,
+          ),
+          child: Column(
+            children: [
+              Text(
+                getLang(context, "forgot_password"),
+                style: const TextStyle(
+                  fontSize: 32,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
+
+              const SizedBox(height: 40),
+
+              field(
+                label: getLang(context, "username"),
+                controller: usernameController,
+              ),
+
+              const SizedBox(height: 20),
+
+              field(
+                label: getLang(context, "mother_name"),
+                controller: motherNameController,
+              ),
+
+              const SizedBox(height: 20),
+
+              field(
+                label: getLang(context, "city_birth"),
+                controller: birthCityController,
+              ),
+
+              const SizedBox(height: 30),
+
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  onPressed:
+                  _isLoading ? null : _verifyIdentity,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.black,
+                  ),
+                  child: _isLoading
+                      ? const CircularProgressIndicator(
+                    color: Colors.white,
+                  )
+                      : Text(
+                    getLang(context, "verify_identity"),
+                    style: const TextStyle(
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
       ),
